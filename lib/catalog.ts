@@ -1,0 +1,369 @@
+import rawProducts from "../data/products.json";
+
+export type RawVariant = {
+  id: string;
+  sku: string | null;
+  barcodeValue: string | null;
+  options?: { name: string; value: string }[];
+  optionLabel: string;
+  image: string | null;
+  stock: number;
+  barcodeStatus?: string;
+};
+
+export type RawProduct = {
+  handle: string;
+  title: string;
+  vendor: string;
+  productType: string;
+  descriptionHtml: string;
+  image: string | null;
+  images?: { url: string; position: number; alt: string }[];
+  parentBarcodeValue: string | null;
+  variants: RawVariant[];
+};
+
+export type CatalogVariant = {
+  id: string;
+  productHandle: string;
+  sku: string | null;
+  cleanSku: string | null;
+  /** Short, URL-safe code encoded into QR/barcodes */
+  scanCode: string;
+  hasRealSku: boolean;
+  label: string;
+  finish: string;
+  image: string | null;
+  initialStock: number;
+};
+
+export type CatalogProduct = {
+  index: number;
+  shortCode: string;
+  handle: string;
+  title: string;
+  vendor: string;
+  finish: string;
+  material: string;
+  hasShade: boolean;
+  image: string | null;
+  variants: CatalogVariant[];
+};
+
+export type StageKey = "raw" | "polish" | "shade";
+
+export type VariantInventory = {
+  raw: number;
+  polish: number;
+  shade: number;
+  updatedAt?: string;
+};
+
+export type InventoryMovement = {
+  id: string;
+  timestamp: string;
+  productHandle: string;
+  productTitle: string;
+  variantId: string;
+  variantLabel: string;
+  sku: string;
+  action: "in" | "out" | "transfer";
+  stage: StageKey;
+  targetStage?: StageKey;
+  quantity: number;
+  reason: string;
+  note?: string;
+  balanceAfter: VariantInventory;
+};
+
+const SKU_TOKEN_LABELS: Record<string, string> = {
+  DRM: "Drum Shade",
+  TPR: "Tapered Shade",
+  BLK: "Black",
+  WNT: "Walnut",
+  BRN: "Brown",
+  WHT: "White",
+  GRN: "Green",
+  TC: "Terracotta",
+  NAT: "Natural",
+  N: "Natural",
+  T: "Tan",
+  SET: "Set",
+  L: "Large",
+  M: "Medium",
+  S: "Small",
+  A: "Size A",
+  B: "Size B",
+};
+
+export function cleanSkuValue(sku: string | null | undefined): string | null {
+  if (!sku) return null;
+  const cleaned = sku.trim().replace(/^'+/, "").trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractDetailField(html: string, fieldName: string): string | null {
+  if (!html) return null;
+  // Matches: <strong>Finish:</strong> Matte black</li> or <b>Finish:</b> ...
+  const regex = new RegExp(
+    `<(?:strong|b)[^>]*>\\s*${fieldName}\\s*:?\\s*<\\/(?:strong|b)>\\s*([^<\\n]+)`,
+    "i"
+  );
+  const match = html.match(regex);
+  if (match && match[1]) {
+    const value = stripHtml(match[1]).replace(/^:\s*/, "").trim();
+    if (value && value.length <= 60) return value;
+  }
+  return null;
+}
+
+function inferFinishFromText(html: string, title: string): string {
+  const structured = extractDetailField(html, "Finish");
+  if (structured) return structured;
+
+  const text = `${title} ${stripHtml(html)}`.toLowerCase();
+  const patterns: [RegExp, string][] = [
+    [/textured\s+matte\s+black/i, "Textured Matte Black"],
+    [/matte\s+black/i, "Matte Black"],
+    [/charcoal/i, "Charcoal"],
+    [/textured\s+brown/i, "Textured Brown"],
+    [/walnut/i, "Walnut"],
+    [/terracotta/i, "Terracotta"],
+    [/brass/i, "Brass"],
+    [/honed/i, "Honed (Matte)"],
+    [/polished/i, "Polished"],
+    [/natural\s+honey/i, "Natural Honey"],
+    [/dark\s+brown/i, "Dark Brown"],
+    [/warm\s+brown/i, "Warm Brown"],
+    [/mid-brown/i, "Mid-Brown"],
+    [/deep\s+brown/i, "Deep Brown"],
+    [/natural/i, "Natural"],
+  ];
+
+  for (const [re, label] of patterns) {
+    if (re.test(text)) return label;
+  }
+  return "Standard Finish";
+}
+
+function inferMaterialFromText(html: string, title: string): string {
+  const structured = extractDetailField(html, "Material");
+  if (structured) return structured;
+
+  const text = `${title} ${stripHtml(html)}`.toLowerCase();
+  if (text.includes("mango wood")) return "Mango Wood";
+  if (text.includes("travertine")) return "Travertine";
+  if (text.includes("marble")) return "Marble";
+  if (text.includes("terrazzo")) return "Terrazzo";
+  if (text.includes("sandstone")) return "Sandstone";
+  if (text.includes("metal")) return "Metal";
+  if (text.includes("wood") || text.includes("timber")) return "Solid Wood";
+  return "Handcrafted";
+}
+
+function inferVariantLabel(
+  variant: RawVariant,
+  product: RawProduct,
+  index: number,
+  cleanSku: string | null
+): string {
+  // 1. Trust explicit Shopify options if present and meaningful
+  if (variant.options && variant.options.length > 0) {
+    const joined = variant.options.map((o) => o.value).filter(Boolean).join(" / ");
+    if (joined && joined.toLowerCase() !== "default title") return joined;
+  }
+  if (variant.optionLabel && variant.optionLabel.toLowerCase() !== "default title") {
+    return variant.optionLabel;
+  }
+
+  // Single variant product
+  if (product.variants.length === 1) {
+    return cleanSku ? `Standard (${cleanSku})` : "Standard";
+  }
+
+  // 2. Infer from SKU suffix tokens (fixes Shopify CSV export "Default Title" rows)
+  if (cleanSku) {
+    const parts = cleanSku.toUpperCase().split(/[-_\s]+/);
+    const matched: string[] = [];
+    // Check last 2 tokens for known variant descriptors
+    for (const token of parts.slice(-2)) {
+      if (SKU_TOKEN_LABELS[token]) {
+        matched.push(SKU_TOKEN_LABELS[token]);
+      }
+    }
+    if (matched.length > 0) return matched.join(" · ");
+  }
+
+  // 3. Infer from variant image filename (e.g. "...-03-medium-lit.jpg")
+  const imgUrl = (variant.image || "").toLowerCase();
+  if (imgUrl) {
+    if (imgUrl.includes("terracotta")) return "Terracotta";
+    if (imgUrl.includes("natural")) return "Natural";
+    if (imgUrl.includes("large")) return "Large";
+    if (imgUrl.includes("medium")) return "Medium";
+    if (imgUrl.includes("small")) return "Small";
+    if (imgUrl.includes("black")) return "Black";
+    if (imgUrl.includes("white")) return "White";
+    if (imgUrl.includes("brown")) return "Brown";
+    if (imgUrl.includes("green")) return "Green";
+  }
+
+  return `Variant ${index + 1}`;
+}
+
+function inferVariantFinish(
+  variantLabel: string,
+  cleanSku: string | null,
+  productFinish: string
+): string {
+  const combined = `${variantLabel} ${cleanSku || ""}`.toLowerCase();
+  if (/\b(blk|black)\b/.test(combined)) return "Matte Black";
+  if (/\b(wnt|walnut)\b/.test(combined)) return "Walnut";
+  if (/\b(brn|brown)\b/.test(combined)) return "Brown";
+  if (/\b(wht|white)\b/.test(combined)) return "White";
+  if (/\b(tc|terracotta)\b/.test(combined)) return "Terracotta";
+  if (/\b(tan)\b/.test(combined)) return "Tan";
+  if (/\b(natural)\b/.test(combined)) return "Natural";
+  return productFinish;
+}
+
+const catalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
+  (product, idx) => {
+    const shortCode = `P${String(idx + 1).padStart(3, "0")}`;
+    const finish = inferFinishFromText(product.descriptionHtml || "", product.title);
+    const material = inferMaterialFromText(product.descriptionHtml || "", product.title);
+    const hasShade = /lamp|pendant|shade|sconce|light/i.test(
+      `${product.title} ${product.handle} ${product.descriptionHtml || ""}`
+    );
+
+    const variants: CatalogVariant[] = (product.variants || []).map((v, vIdx) => {
+      const cleanSku = cleanSkuValue(v.sku);
+      const scanCode = cleanSku || `${shortCode}-V${vIdx + 1}`;
+      const label = inferVariantLabel(v, product, vIdx, cleanSku);
+      const variantFinish = inferVariantFinish(label, cleanSku, finish);
+
+      return {
+        id: v.id,
+        productHandle: product.handle,
+        sku: v.sku,
+        cleanSku,
+        scanCode,
+        hasRealSku: Boolean(cleanSku),
+        label,
+        finish: variantFinish,
+        image: v.image || product.image || null,
+        initialStock: typeof v.stock === "number" ? v.stock : 0,
+      };
+    });
+
+    return {
+      index: idx + 1,
+      shortCode,
+      handle: product.handle,
+      title: product.title,
+      vendor: product.vendor || "MÂZIA",
+      finish,
+      material,
+      hasShade,
+      image: product.image || variants[0]?.image || null,
+      variants,
+    };
+  }
+);
+
+export function getAllProducts(): CatalogProduct[] {
+  return catalogList;
+}
+
+export type LookupMatch = {
+  product: CatalogProduct;
+  variant: CatalogVariant | null;
+  matchedBy: "variant" | "parent";
+};
+
+/**
+ * Accepts a raw scanned value (full URL like https://.../p/MZ-TL-91-DRM,
+ * a short code like P012, a SKU like MZ-TL-91-DRM, or legacy MZP-handle)
+ * and extracts the normalized code.
+ */
+export function extractCodeFromScan(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return "";
+
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const url = new URL(trimmed);
+      const parts = url.pathname.split("/").filter(Boolean);
+      const pIdx = parts.findIndex((seg) => seg === "p" || seg === "scanner");
+      if (pIdx !== -1 && parts[pIdx + 1]) {
+        return decodeURIComponent(parts[pIdx + 1]).trim();
+      }
+      if (parts.length > 0) {
+        return decodeURIComponent(parts[parts.length - 1]).trim();
+      }
+    }
+  } catch {
+    // Not a URL; fall through to raw code handling
+  }
+
+  return trimmed.replace(/^\/?(?:p|scanner)\//i, "").trim();
+}
+
+export function lookupCatalogByCode(rawCode: string): LookupMatch | null {
+  const normalized = extractCodeFromScan(rawCode).replace(/^'+/, "").toLowerCase();
+  if (!normalized) return null;
+
+  // Pass 1: Match exact variant SKU / scanCode / id
+  for (const product of catalogList) {
+    for (const variant of product.variants) {
+      const candidates = [
+        variant.scanCode,
+        variant.cleanSku,
+        variant.sku,
+        variant.id,
+      ]
+        .filter(Boolean)
+        .map((s) => String(s).trim().toLowerCase());
+
+      if (candidates.includes(normalized)) {
+        return { product, variant, matchedBy: "variant" };
+      }
+    }
+  }
+
+  // Pass 2: Match parent shortCode, handle, or legacy MZP-HANDLE
+  for (const product of catalogList) {
+    const parentCandidates = [
+      product.shortCode,
+      product.handle,
+      `mzp-${product.handle}`,
+    ].map((s) => s.toLowerCase());
+
+    if (parentCandidates.includes(normalized)) {
+      return {
+        product,
+        variant: product.variants[0] || null,
+        matchedBy: "parent",
+      };
+    }
+  }
+
+  return null;
+}
+
+export function getDefaultVariantInventory(variant: CatalogVariant): VariantInventory {
+  return {
+    raw: 0,
+    polish: variant.initialStock ?? 0,
+    shade: 0,
+  };
+}

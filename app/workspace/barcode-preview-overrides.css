@@ -1,0 +1,630 @@
+/* MAZIA Barcode & Mini-QR Studio — Mobile-First & Minimal Label Print CSS */
+
+.barcode-studio {
+  margin-top: 16px !important;
+  padding-bottom: 24px !important;
+}
+
+.barcode-intro {
+  display: flex !important;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.barcode-intro-copy {
+  min-width: 0;
+  flex: 1;
+}
+.barcode-intro h2 {
+  margin: 6px 0 6px !important;
+  font-size: clamp(22px, 4vw, 30px) !important;
+  line-height: 1.15 !important;
+}
+.barcode-intro p {
+  margin: 0 !important;
+  font-size: 13px !important;
+  line-height: 1.5 !important;
+  color: #6f7064 !important;
+}
+.barcode-format {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px !important;
+  border-radius: 999px;
+  border: 1px solid #dfddd3;
+  background: #fffefa;
+  font-size: 10px !important;
+  font-weight: 700;
+  letter-spacing: .09em;
+  white-space: nowrap;
+}
+
+.barcode-stats {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 10px !important;
+  margin-bottom: 16px !important;
+}
+.barcode-stats > div {
+  padding: 14px 14px !important;
+  border-radius: 14px;
+  background: #fffefa;
+  border: 1px solid #e6e4db;
+}
+.barcode-stats span {
+  font-size: 9.5px !important;
+  letter-spacing: .08em !important;
+}
+.barcode-stats strong {
+  font-size: 24px !important;
+  margin-top: 4px;
+}
+
+/* Config panel */
+.studio-config-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border-radius: 16px;
+  border: 1px solid #e5e3da;
+  background: #fffefa;
+}
+.studio-config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.studio-config-field label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  color: #7c7d70;
+}
+.studio-config-field select,
+.studio-config-field input[type="url"] {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid #dcdad0;
+  background: #fff;
+  font-size: 13px;
+  color: #292b24;
+}
+.studio-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: #eeece4;
+}
+.studio-segmented button {
+  min-height: 36px;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: transparent;
+  color: #5e6056;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.studio-segmented button.active {
+  background: #fff;
+  color: #292b24;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .08);
+}
+
+/* Search & Action Toolbar */
+.studio-toolbar-v2 {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.studio-toolbar-v2 .barcode-filter {
+  width: 100% !important;
+  height: 44px;
+  border-radius: 12px;
+  background: #fffefa;
+}
+.studio-toolbar-v2 .barcode-filter input {
+  font-size: 13px !important;
+}
+.studio-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.studio-checkbox-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid #dfddd4;
+  background: #fffefa;
+  font-size: 12px;
+  font-weight: 500;
+  color: #34362e;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.studio-btn-outline,
+.studio-btn-solid {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.studio-btn-outline {
+  border: 1px solid #dcdad0;
+  background: #fffefa;
+  color: #34362e;
+}
+.studio-btn-outline:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.studio-btn-solid {
+  border: 0;
+  background: #4e583e;
+  color: #fff;
+}
+
+/* Product cards */
+.barcode-product {
+  border-radius: 16px !important;
+  padding: 14px !important;
+}
+.barcode-product-heading {
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  margin-bottom: 10px;
+}
+.barcode-product-image {
+  width: 56px !important;
+  height: 56px !important;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.barcode-product-info {
+  min-width: 0;
+  flex: 1;
+}
+.barcode-product-info > span {
+  font-size: 9.5px !important;
+}
+.barcode-product-info h3 {
+  font-size: 14px !important;
+  line-height: 1.25 !important;
+  margin: 2px 0 !important;
+}
+.barcode-product-info small {
+  font-size: 11.5px !important;
+}
+.studio-open-link {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid #dcdad0;
+  background: #fff;
+  color: #2f3329;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.barcode-selection {
+  padding: 10px 8px !important;
+  gap: 10px !important;
+  border-radius: 10px;
+}
+.barcode-selection strong {
+  font-size: 12.5px !important;
+}
+.barcode-selection small {
+  font-size: 11px !important;
+}
+.sku-status.auto-code {
+  background: #f3efe2;
+  color: #7c622b;
+}
+
+/* Fixed Floating Action Bar (Always reachable without scrolling 180 items) */
+.barcode-floating-bar {
+  position: fixed;
+  right: 24px;
+  bottom: 20px;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: rgba(41, 44, 36, 0.96);
+  color: #fffefa;
+  box-shadow: 0 12px 32px rgba(25, 28, 20, 0.24);
+  backdrop-filter: blur(12px);
+}
+.floating-bar-info strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+}
+.floating-bar-info span {
+  display: block;
+  font-size: 11px;
+  color: rgba(255, 254, 250, 0.72);
+}
+.floating-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.floating-clear-btn {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: transparent;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.floating-preview-btn {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 0;
+  background: #c7d1a8;
+  color: #1f2419;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* Fullscreen Label Preview Modal with Sticky Topbar */
+.label-preview-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #f5f4ef;
+  display: flex;
+  flex-direction: column;
+}
+.label-preview-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: rgba(255, 254, 250, 0.96);
+  border-bottom: 1px solid #e4e2d9;
+  padding: 12px 18px;
+  backdrop-filter: blur(12px);
+}
+.label-preview-topbar-inner {
+  max-width: 1100px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.label-preview-topbar h2 {
+  margin: 3px 0 0;
+  font-size: clamp(19px, 3vw, 26px);
+  font-weight: 600;
+  color: #292c24;
+}
+.label-preview-controls {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.preview-close-btn {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid #d9d7cd;
+  background: #fff;
+  color: #30342b;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.preview-print-btn {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 0;
+  background: #4e583e;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.label-preview-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 16px 40px;
+}
+.preview-localhost-warning {
+  max-width: 1100px;
+  margin: 0 auto 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #f8f1df;
+  border: 1px solid #e6d6ae;
+  color: #5d4a1e;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* Minimal Label Grid: QR + MÂZIA + SKU only */
+.compact-label-grid {
+  max-width: 1100px;
+  margin: 0 auto;
+  display: grid;
+  gap: 10px;
+}
+.compact-label-grid.layout-50x25 {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+.compact-label-grid.layout-38x25 {
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+}
+.compact-label-grid.layout-a4grid {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+
+.compact-label-card {
+  background: #ffffff;
+  border: 1px dashed #cfcdc2;
+  border-radius: 10px;
+  padding: 10px;
+  color: #111111;
+  break-inside: avoid;
+}
+
+.compact-qr-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.qr-graphic {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.qr-graphic svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.compact-label-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+.label-brand {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .18em;
+  color: #555;
+  text-transform: uppercase;
+}
+.label-sku {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  color: #111;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* Mini 1D Code 128 card */
+.compact-1d-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+}
+.mini-barcode-graphic {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+/* Mobile Adjustments */
+@media (max-width: 768px) {
+  .barcode-intro {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 10px !important;
+  }
+
+  .barcode-stats {
+    gap: 8px !important;
+  }
+  .barcode-stats > div {
+    padding: 11px 10px !important;
+  }
+  .barcode-stats strong {
+    font-size: 21px !important;
+  }
+
+  .studio-config-panel {
+    grid-template-columns: 1fr;
+    padding: 13px;
+  }
+
+  .studio-actions-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .studio-checkbox-pill {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+  .studio-btn-solid {
+    grid-column: 1 / -1;
+  }
+
+  /* Float neatly right above the 64px mobile bottom nav */
+  .barcode-floating-bar {
+    left: 12px;
+    right: 12px;
+    bottom: 74px;
+    padding: 10px 12px;
+  }
+
+  .label-preview-topbar {
+    padding: 10px 14px;
+  }
+  .label-preview-topbar-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .label-preview-controls {
+    display: grid;
+    grid-template-columns: 1fr 1.5fr;
+  }
+  .compact-label-grid.layout-50x25,
+  .compact-label-grid.layout-38x25,
+  .compact-label-grid.layout-a4grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .compact-label-card {
+    padding: 8px;
+  }
+  .compact-qr-row {
+    gap: 7px;
+  }
+  .qr-graphic {
+    width: 58px !important;
+    height: 58px !important;
+  }
+  .label-sku {
+    font-size: 11px;
+  }
+}
+
+/* Clean Print Media Rules — ONLY prints the minimal QR/1D cards */
+@media print {
+  @page {
+    size: auto;
+    margin: 6mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .label-preview-modal,
+  .label-preview-body,
+  .compact-label-grid,
+  .compact-label-grid * {
+    visibility: visible !important;
+  }
+
+  .label-preview-topbar,
+  .preview-localhost-warning {
+    display: none !important;
+  }
+
+  .label-preview-modal {
+    position: static !important;
+    background: #fff !important;
+    display: block !important;
+  }
+
+  .label-preview-body {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .compact-label-grid.layout-50x25 {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 3mm !important;
+  }
+  .compact-label-grid.layout-50x25 .compact-label-card {
+    width: 50mm !important;
+    height: 25mm !important;
+    padding: 2mm 2.5mm !important;
+    border: 0.2mm solid #ddd !important;
+    border-radius: 0 !important;
+    display: flex;
+    align-items: center;
+  }
+  .compact-label-grid.layout-50x25 .qr-graphic {
+    width: 20mm !important;
+    height: 20mm !important;
+  }
+
+  .compact-label-grid.layout-38x25 {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 2mm !important;
+  }
+  .compact-label-grid.layout-38x25 .compact-label-card {
+    width: 38mm !important;
+    height: 25mm !important;
+    padding: 1.5mm 2mm !important;
+    border: 0.2mm solid #ddd !important;
+    border-radius: 0 !important;
+    display: flex;
+    align-items: center;
+  }
+  .compact-label-grid.layout-38x25 .qr-graphic {
+    width: 17mm !important;
+    height: 17mm !important;
+  }
+
+  .compact-label-grid.layout-a4grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 4mm !important;
+  }
+  .compact-label-grid.layout-a4grid .compact-label-card {
+    border: 0.2mm solid #ccc !important;
+    border-radius: 0 !important;
+    padding: 2.5mm !important;
+  }
+  .compact-label-grid.layout-a4grid .qr-graphic {
+    width: 20mm !important;
+    height: 20mm !important;
+  }
+}

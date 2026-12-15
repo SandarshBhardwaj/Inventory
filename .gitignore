@@ -1,0 +1,13 @@
+# Dependencies
+/node_modules
+
+# Next.js
+/.next/
+/out/
+
+# Local env & runtime store
+.env*.local
+data/inventory-store.json
+
+# OS
+.DS_Store
