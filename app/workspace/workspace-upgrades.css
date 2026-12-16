@@ -1,4 +1,4 @@
-/* MAZIA Workspace Upgrades — Stage Pills, Variant Rows, Activity Log */
+/* MAZIA Workspace Upgrades — Stage Pills (Raw / Polish / RFD / Reject), Variant Rows, Activity Log */
 
 .variant-row-top {
   display: flex;
@@ -32,8 +32,9 @@
   color: #3a3d33;
 }
 .stage-pill.stage-raw { background: #f3ede0; color: #745526; }
-.stage-pill.stage-polish { background: #e8efe2; color: #3d562d; }
-.stage-pill.stage-shade { background: #eaeef3; color: #364e6b; }
+.stage-pill.stage-polish { background: #eaeef3; color: #364e6b; }
+.stage-pill.stage-rfd { background: #e3f0dc; color: #2f5622; }
+.stage-pill.stage-reject { background: #f8e5e2; color: #8c3125; }
 
 .open-landing-link {
   display: inline-flex;

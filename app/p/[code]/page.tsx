@@ -22,39 +22,162 @@ const STAGE_META: Record<
   raw: {
     label: "Raw",
     short: "RAW",
-    desc: "Unfinished base in workshop",
+    desc: "Unfinished in workshop",
   },
   polish: {
     label: "Polish",
     short: "POLISH",
-    desc: "Finished & ready to dispatch",
+    desc: "Polishing & finishing",
   },
-  shade: {
-    label: "Shade",
-    short: "SHADE",
-    desc: "Lamp shades / paired tops",
+  rfd: {
+    label: "RFD",
+    short: "RFD",
+    desc: "Ready for dispatch",
+  },
+  reject: {
+    label: "Reject",
+    short: "REJECT",
+    desc: "Defective / rejected stock",
   },
 };
 
-const REASONS_BY_ACTION: Record<"in" | "out" | "transfer", string[]> = {
-  in: [
-    "New Production",
-    "Vendor / Workshop Receipt",
-    "RTO Restock",
-    "Stock Audit (+)",
+type TransferOption = {
+  target: StageKey;
+  title: string;
+  subtitle: string;
+  tone: "forward" | "rework" | "reject";
+  reasons: string[];
+};
+
+const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
+  raw: [
+    {
+      target: "polish",
+      title: "Move to Polish",
+      subtitle: "Raw → Polish (Send for finishing)",
+      tone: "forward",
+      reasons: [
+        "Sent for Polishing",
+        "Workshop Batch Ready",
+        "Raw QC Approved",
+      ],
+    },
+    {
+      target: "reject",
+      title: "Reject Raw",
+      subtitle: "Raw → Reject Inventory (Defect / disliked)",
+      tone: "reject",
+      reasons: [
+        "Wood / Stone Defect",
+        "Crack / Structural Damage",
+        "Not Up to Standard",
+        "Artisan Reject",
+      ],
+    },
   ],
-  out: [
-    "Order Dispatch",
-    "Showroom / Display",
-    "Damaged / QC Reject",
-    "Stock Audit (-)",
+  polish: [
+    {
+      target: "rfd",
+      title: "Move to RFD",
+      subtitle: "Polish → RFD (Ready for dispatch)",
+      tone: "forward",
+      reasons: [
+        "QC Passed · Ready for Dispatch",
+        "Packed & Verified",
+        "Polish Complete",
+      ],
+    },
+    {
+      target: "raw",
+      title: "Repolish / Back to Production",
+      subtitle: "Polish → Raw (Send back for rework)",
+      tone: "rework",
+      reasons: [
+        "Needs Repolish",
+        "Back to Production",
+        "Surface Touch-Up Required",
+      ],
+    },
+    {
+      target: "reject",
+      title: "Reject Polish",
+      subtitle: "Polish → Reject Inventory (Damaged / defective)",
+      tone: "reject",
+      reasons: [
+        "Finish Defect (Reject)",
+        "Damaged in Polishing",
+        "QC Rejected",
+      ],
+    },
   ],
-  transfer: [
-    "Polishing Completed",
-    "Sent to Finishing",
-    "Rework Required",
+  rfd: [
+    {
+      target: "polish",
+      title: "Send Back to Polish",
+      subtitle: "RFD → Polish (Touch-up / repolish)",
+      tone: "rework",
+      reasons: [
+        "Needs Repolish / Touch-Up",
+        "Pre-Dispatch QC Hold",
+        "Finish Refresh",
+      ],
+    },
+    {
+      target: "reject",
+      title: "Move to Reject",
+      subtitle: "RFD → Reject Inventory (Damaged in storage)",
+      tone: "reject",
+      reasons: [
+        "Damaged in Storage / Handling",
+        "Pre-Dispatch Defect Found",
+        "QC Reject",
+      ],
+    },
+  ],
+  reject: [
+    {
+      target: "raw",
+      title: "Recover to Raw",
+      subtitle: "Reject → Raw (Rework in workshop)",
+      tone: "rework",
+      reasons: ["Sent for Rework", "Salvaged to Workshop"],
+    },
+    {
+      target: "polish",
+      title: "Recover to Polish",
+      subtitle: "Reject → Polish (Repolish & restore)",
+      tone: "forward",
+      reasons: ["Sent for Repolish", "Restored to Finishing"],
+    },
   ],
 };
+
+const RFD_OUT_REASONS = [
+  "Order Dispatch",
+  "Move to Showroom / Display",
+  "B2B / Wholesale Dispatch",
+  "Sample / Event Out",
+  "Stock Audit (−)",
+];
+
+const IN_REASONS_BY_STAGE: Partial<Record<StageKey, string[]>> = {
+  raw: [
+    "New Workshop / Artisan Receipt",
+    "Vendor Raw Delivery",
+    "Stock Audit (+)",
+  ],
+  rfd: [
+    "RTO Restock",
+    "Showroom Return",
+    "Opening / Audit Stock (+)",
+  ],
+};
+
+const REJECT_OUT_REASONS = [
+  "Scrap / Disposed",
+  "Write-Off / Damaged Beyond Repair",
+  "Stock Audit (−)",
+];
 
 function formatTime(iso: string): string {
   try {
@@ -83,11 +206,12 @@ function ProductLandingContent() {
   const [storageMode, setStorageMode] = useState<string>("loading");
   const [loading, setLoading] = useState(true);
 
-  const [action, setAction] = useState<"in" | "out" | "transfer">("in");
-  const [stage, setStage] = useState<StageKey>("polish");
+  // Default stage is RFD (Ready for Dispatch)
+  const [stage, setStage] = useState<StageKey>("rfd");
+  const [action, setAction] = useState<"in" | "out" | "transfer">("out");
   const [targetStage, setTargetStage] = useState<StageKey>("polish");
   const [quantity, setQuantity] = useState<number>(1);
-  const [reason, setReason] = useState<string>(REASONS_BY_ACTION.in[0]);
+  const [reason, setReason] = useState<string>(RFD_OUT_REASONS[0]);
   const [note, setNote] = useState<string>("");
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -96,7 +220,6 @@ function ProductLandingContent() {
   } | null>(null);
   const [jumpCode, setJumpCode] = useState("");
 
-  // Sync selected variant whenever scanned code changes
   useEffect(() => {
     if (match?.variant) {
       setSelectedVariantId(match.variant.id);
@@ -107,7 +230,6 @@ function ProductLandingContent() {
     setFeedback(null);
   }, [rawCode, match, product]);
 
-  // Load live inventory from backend API
   useEffect(() => {
     let active = true;
     fetchInventorySnapshot().then((snap) => {
@@ -132,7 +254,7 @@ function ProductLandingContent() {
   }, [product, selectedVariantId]);
 
   const currentInventory = useMemo(() => {
-    if (!selectedVariant) return { raw: 0, polish: 0, shade: 0 };
+    if (!selectedVariant) return { raw: 0, polish: 0, rfd: 0, reject: 0 };
     return resolveVariantStock(stockMap, selectedVariant);
   }, [stockMap, selectedVariant]);
 
@@ -143,28 +265,84 @@ function ProductLandingContent() {
       .slice(0, 8);
   }, [movements, selectedVariant]);
 
-  function handleActionChange(nextAction: "in" | "out" | "transfer") {
-    setAction(nextAction);
-    setReason(REASONS_BY_ACTION[nextAction][0]);
+  // Switch active stage card and enforce strict allowed action + destination + reason
+  function selectStageCard(nextStage: StageKey) {
+    setStage(nextStage);
     setFeedback(null);
-    if (nextAction === "transfer") {
-      setStage("raw");
+
+    if (nextStage === "raw") {
+      // Raw defaults to Move Stage (Raw -> Polish or Raw -> Reject)
+      setAction("transfer");
+      const firstOpt = TRANSFER_OPTIONS_BY_STAGE.raw[0];
+      setTargetStage(firstOpt.target);
+      setReason(firstOpt.reasons[0]);
+    } else if (nextStage === "polish") {
+      // Polish ONLY allows Move Stage (Polish -> RFD, Polish -> Raw repolish, Polish -> Reject)
+      setAction("transfer");
+      const firstOpt = TRANSFER_OPTIONS_BY_STAGE.polish[0];
+      setTargetStage(firstOpt.target);
+      setReason(firstOpt.reasons[0]);
+    } else if (nextStage === "rfd") {
+      // RFD defaults to Inventory Out (Order Dispatch / Showroom)
+      setAction("out");
       setTargetStage("polish");
+      setReason(RFD_OUT_REASONS[0]);
+    } else if (nextStage === "reject") {
+      // Reject defaults to Recover / Rework
+      setAction("transfer");
+      const firstOpt = TRANSFER_OPTIONS_BY_STAGE.reject[0];
+      setTargetStage(firstOpt.target);
+      setReason(firstOpt.reasons[0]);
     }
   }
 
-  function handleStageSelect(nextStage: StageKey) {
-    setStage(nextStage);
-    if (action === "transfer" && targetStage === nextStage) {
-      setTargetStage(nextStage === "raw" ? "polish" : "raw");
+  function handleActionTabChange(nextAction: "in" | "out" | "transfer") {
+    setAction(nextAction);
+    setFeedback(null);
+
+    if (nextAction === "transfer") {
+      const opts = TRANSFER_OPTIONS_BY_STAGE[stage];
+      const firstOpt = opts[0];
+      setTargetStage(firstOpt.target);
+      setReason(firstOpt.reasons[0]);
+    } else if (nextAction === "out") {
+      setReason(
+        stage === "reject" ? REJECT_OUT_REASONS[0] : RFD_OUT_REASONS[0]
+      );
+    } else if (nextAction === "in") {
+      const inReasons = IN_REASONS_BY_STAGE[stage] || ["Stock Audit (+)"];
+      setReason(inReasons[0]);
     }
+  }
+
+  function handleTransferTargetPick(opt: TransferOption) {
+    setTargetStage(opt.target);
+    setReason(opt.reasons[0]);
     setFeedback(null);
   }
+
+  // Compute current dropdown reasons based on (stage, action, targetStage)
+  const activeReasons = useMemo(() => {
+    if (action === "transfer") {
+      const opt =
+        TRANSFER_OPTIONS_BY_STAGE[stage].find(
+          (o) => o.target === targetStage
+        ) || TRANSFER_OPTIONS_BY_STAGE[stage][0];
+      return opt ? opt.reasons : ["Stage Transfer"];
+    }
+    if (action === "out") {
+      return stage === "reject" ? REJECT_OUT_REASONS : RFD_OUT_REASONS;
+    }
+    return IN_REASONS_BY_STAGE[stage] || ["Stock Audit (+)"];
+  }, [stage, action, targetStage]);
 
   async function handleConfirm() {
     if (!product || !selectedVariant || saving) return;
     if (!Number.isInteger(quantity) || quantity < 1) {
-      setFeedback({ type: "error", text: "Enter a whole number greater than 0." });
+      setFeedback({
+        type: "error",
+        text: "Enter a whole number greater than 0.",
+      });
       return;
     }
 
@@ -213,7 +391,7 @@ function ProductLandingContent() {
       action === "in"
         ? `Added +${res.movement.quantity} to ${STAGE_META[stage].label} (${selectedVariant.scanCode}).`
         : action === "out"
-          ? `Deducted −${res.movement.quantity} from ${STAGE_META[stage].label} (${selectedVariant.scanCode}).`
+          ? `Dispatched / Out −${res.movement.quantity} from ${STAGE_META[stage].label} (${reason}).`
           : `Moved ${res.movement.quantity} from ${STAGE_META[stage].label} → ${STAGE_META[targetStage].label}.`;
 
     setFeedback({ type: "success", text: summaryText });
@@ -279,8 +457,8 @@ function ProductLandingContent() {
     );
   }
 
-  const totalUnits =
-    currentInventory.raw + currentInventory.polish + currentInventory.shade;
+  const activeTotal =
+    currentInventory.raw + currentInventory.polish + currentInventory.rfd;
   const activeStageBalance = currentInventory[stage];
   const projectedBalance =
     action === "in"
@@ -288,6 +466,8 @@ function ProductLandingContent() {
       : Math.max(0, activeStageBalance - quantity);
   const insufficientStock =
     (action === "out" || action === "transfer") && quantity > activeStageBalance;
+
+  const transferOptions = TRANSFER_OPTIONS_BY_STAGE[stage] || [];
 
   return (
     <main className="portal-page">
@@ -306,11 +486,13 @@ function ProductLandingContent() {
       <div className="portal-content">
         <section className="portal-intro">
           <div>
-            <span className="portal-eyebrow">PRODUCT LANDING · {product.shortCode}</span>
+            <span className="portal-eyebrow">
+              PRODUCT LANDING · {product.shortCode}
+            </span>
             <h1>{product.title}</h1>
             <p>
-              Select a SKU variant below to inspect and update its separate Raw,
-              Polish, and Shade stock.
+              Manage separate Raw, Polish, RFD, and Reject stock per SKU
+              variant.
             </p>
           </div>
           <div className="identified-pill">
@@ -352,14 +534,25 @@ function ProductLandingContent() {
             </div>
 
             <div className="product-meta">
-              <span>{product.variants.length} SKU VARIANT{product.variants.length > 1 ? "S" : ""}</span>
+              <span>
+                {product.variants.length} SKU VARIANT
+                {product.variants.length > 1 ? "S" : ""}
+              </span>
               <span>·</span>
-              <span>TOTAL TRACKED: {totalUnits}</span>
+              <span>ACTIVE STOCK: {activeTotal}</span>
+              {currentInventory.reject > 0 && (
+                <>
+                  <span>·</span>
+                  <span style={{ color: "#9c3d30" }}>
+                    REJECTED: {currentInventory.reject}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </section>
 
-        {/* VARIANT SWITCHER BY SKU — ALWAYS VISIBLE SO STAFF CAN SWITCH VARIANTS */}
+        {/* VARIANT SWITCHER BY SKU */}
         {product.variants.length > 1 && (
           <section className="portal-panel">
             <div className="section-heading">
@@ -396,9 +589,12 @@ function ProductLandingContent() {
                       <strong>{v.label}</strong>
                       <small>{v.scanCode}</small>
                       <div className="variant-stage-pills">
-                        <span>R:{vStock.raw}</span>
-                        <span>P:{vStock.polish}</span>
-                        <span>S:{vStock.shade}</span>
+                        <span>Raw:{vStock.raw}</span>
+                        <span>Pol:{vStock.polish}</span>
+                        <span className="pill-rfd">RFD:{vStock.rfd}</span>
+                        {vStock.reject > 0 && (
+                          <span className="pill-rej">Rej:{vStock.reject}</span>
+                        )}
                       </div>
                     </div>
                     {isSelected && <span className="variant-check">✓</span>}
@@ -409,17 +605,17 @@ function ProductLandingContent() {
           </section>
         )}
 
-        {/* LIVE STAGE STOCK CARDS (TAP TO SELECT STAGE) */}
+        {/* 3 MAIN PRODUCTION STAGE CARDS: RAW / POLISH / RFD */}
         <section className="stage-cards-grid" aria-label="Stock by stage">
-          {(["raw", "polish", "shade"] as StageKey[]).map((key) => {
+          {(["raw", "polish", "rfd"] as StageKey[]).map((key) => {
             const count = currentInventory[key];
             const isActive = stage === key;
             return (
               <button
                 key={key}
                 type="button"
-                className={`stage-card ${isActive ? "active" : ""}`}
-                onClick={() => handleStageSelect(key)}
+                className={`stage-card stage-card-${key} ${isActive ? "active" : ""}`}
+                onClick={() => selectStageCard(key)}
               >
                 <div className="stage-card-top">
                   <span className="portal-eyebrow">{STAGE_META[key].short}</span>
@@ -432,86 +628,168 @@ function ProductLandingContent() {
           })}
         </section>
 
-        {/* INVENTORY IN / OUT / TRANSFER OPERATION PANEL */}
+        {/* REJECT INVENTORY BAR (TAP TO INSPECT / RECOVER / SCRAP) */}
+        <button
+          type="button"
+          className={`reject-strip-card ${stage === "reject" ? "active" : ""}`}
+          onClick={() => selectStageCard("reject")}
+        >
+          <div className="reject-strip-left">
+            <span className="reject-dot" />
+            <div>
+              <strong>Reject Inventory</strong>
+              <small>Defective / rejected units held separately</small>
+            </div>
+          </div>
+          <div className="reject-strip-right">
+            <strong>{currentInventory.reject}</strong>
+            <span>{stage === "reject" ? "SELECTED" : "TAP TO MANAGE"}</span>
+          </div>
+        </button>
+
+        {/* STAGE-LOCKED INVENTORY MOVEMENT PANEL */}
         <section className="portal-panel operation-panel">
           <div className="section-heading">
             <div>
-              <span className="portal-eyebrow">UPDATE STOCK · {selectedVariant.scanCode}</span>
-              <h2>Inventory movement</h2>
+              <span className="portal-eyebrow">
+                {STAGE_META[stage].short} STAGE · {selectedVariant.scanCode}
+              </span>
+              <h2>
+                {stage === "raw"
+                  ? "Move or reject Raw stock"
+                  : stage === "polish"
+                    ? "Move Polish to RFD or rework"
+                    : stage === "rfd"
+                      ? "Dispatch, showroom, or return RFD"
+                      : "Manage Reject stock"}
+              </h2>
             </div>
             <span className="section-note">
               {STAGE_META[stage].short}: {activeStageBalance}
             </span>
           </div>
 
-          <div className="operation-tabs three-tabs">
-            <button
-              type="button"
-              className={action === "in" ? "active tab-in" : ""}
-              onClick={() => handleActionChange("in")}
-            >
-              + Inventory In
-            </button>
-            <button
-              type="button"
-              className={action === "out" ? "active tab-out" : ""}
-              onClick={() => handleActionChange("out")}
-            >
-              − Inventory Out
-            </button>
-            <button
-              type="button"
-              className={action === "transfer" ? "active" : ""}
-              onClick={() => handleActionChange("transfer")}
-            >
-              ⇄ Move Stage
-            </button>
-          </div>
-
-          <div className="spec-grid">
-            <label className="field-label">
-              {action === "transfer" ? "FROM STAGE" : "STAGE (RAW / POLISH / SHADE)"}
-              <select
-                value={stage}
-                onChange={(e) => handleStageSelect(e.target.value as StageKey)}
+          {/* STAGE-SPECIFIC ACTION TABS */}
+          {stage === "raw" && (
+            <div className="operation-tabs two-tabs">
+              <button
+                type="button"
+                className={action === "transfer" ? "active" : ""}
+                onClick={() => handleActionTabChange("transfer")}
               >
-                <option value="raw">Raw ({currentInventory.raw})</option>
-                <option value="polish">Polish ({currentInventory.polish})</option>
-                <option value="shade">Shade ({currentInventory.shade})</option>
+                ⇄ Move / Reject Raw
+              </button>
+              <button
+                type="button"
+                className={action === "in" ? "active tab-in" : ""}
+                onClick={() => handleActionTabChange("in")}
+              >
+                + Receive Raw In
+              </button>
+            </div>
+          )}
+
+          {stage === "polish" && (
+            <div className="stage-rule-banner">
+              Polish stock can only move forward to <strong>RFD</strong>, go
+              back for <strong>Repolish (Raw)</strong>, or move to{" "}
+              <strong>Reject</strong>. Dispatch is locked until RFD.
+            </div>
+          )}
+
+          {stage === "rfd" && (
+            <div className="operation-tabs three-tabs">
+              <button
+                type="button"
+                className={action === "out" ? "active tab-out" : ""}
+                onClick={() => handleActionTabChange("out")}
+              >
+                − Dispatch / Out
+              </button>
+              <button
+                type="button"
+                className={action === "transfer" ? "active" : ""}
+                onClick={() => handleActionTabChange("transfer")}
+              >
+                ⇄ Send Back / Reject
+              </button>
+              <button
+                type="button"
+                className={action === "in" ? "active tab-in" : ""}
+                onClick={() => handleActionTabChange("in")}
+              >
+                + RTO / Return In
+              </button>
+            </div>
+          )}
+
+          {stage === "reject" && (
+            <div className="operation-tabs two-tabs">
+              <button
+                type="button"
+                className={action === "transfer" ? "active" : ""}
+                onClick={() => handleActionTabChange("transfer")}
+              >
+                ⇄ Recover / Rework
+              </button>
+              <button
+                type="button"
+                className={action === "out" ? "active tab-out" : ""}
+                onClick={() => handleActionTabChange("out")}
+              >
+                − Scrap / Write-Off
+              </button>
+            </div>
+          )}
+
+          {/* DESTINATION CARDS WHEN MOVING STAGE */}
+          {action === "transfer" && (
+            <div className="transfer-choice-block">
+              <span className="portal-eyebrow" style={{ marginBottom: 8 }}>
+                CHOOSE DESTINATION
+              </span>
+              <div className="transfer-choice-grid">
+                {transferOptions.map((opt) => {
+                  const isPicked = targetStage === opt.target;
+                  return (
+                    <button
+                      key={opt.target}
+                      type="button"
+                      className={`transfer-choice-card tone-${opt.tone} ${
+                        isPicked ? "selected" : ""
+                      }`}
+                      onClick={() => handleTransferTargetPick(opt)}
+                    >
+                      <div className="transfer-choice-head">
+                        <strong>{opt.title}</strong>
+                        <span className="transfer-target-count">
+                          {STAGE_META[opt.target].short}:{" "}
+                          {currentInventory[opt.target]}
+                        </span>
+                      </div>
+                      <small>{opt.subtitle}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* REASON SELECTOR */}
+          <div className="spec-grid single-col-reason">
+            <label className="field-label">
+              REASON
+              <select
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              >
+                {activeReasons.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
               </select>
             </label>
-
-            {action === "transfer" ? (
-              <label className="field-label">
-                TO STAGE
-                <select
-                  value={targetStage}
-                  onChange={(e) => setTargetStage(e.target.value as StageKey)}
-                >
-                  {(["raw", "polish", "shade"] as StageKey[])
-                    .filter((k) => k !== stage)
-                    .map((k) => (
-                      <option key={k} value={k}>
-                        {STAGE_META[k].label} ({currentInventory[k]})
-                      </option>
-                    ))}
-                </select>
-              </label>
-            ) : (
-              <label className="field-label">
-                REASON
-                <select
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                >
-                  {REASONS_BY_ACTION[action].map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
           </div>
 
           <div className="quantity-heading">
@@ -569,7 +847,7 @@ function ProductLandingContent() {
             <input
               type="text"
               className="portal-text-input"
-              placeholder="e.g. Order #1284 or Polish Batch B"
+              placeholder="e.g. Order #1284, Showroom Delhi, or Polish Batch B"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
@@ -590,7 +868,12 @@ function ProductLandingContent() {
               </span>
               <strong>
                 {action === "transfer"
-                  ? `${currentInventory[stage]} → ${Math.max(0, currentInventory[stage] - quantity)}  |  ${currentInventory[targetStage]} → ${currentInventory[targetStage] + quantity}`
+                  ? `${currentInventory[stage]} → ${Math.max(
+                      0,
+                      currentInventory[stage] - quantity
+                    )}  |  ${currentInventory[targetStage]} → ${
+                      currentInventory[targetStage] + quantity
+                    }`
                   : `${activeStageBalance} → ${projectedBalance}`}
               </strong>
             </div>
@@ -598,7 +881,11 @@ function ProductLandingContent() {
 
           <button
             type="button"
-            className="portal-confirm"
+            className={`portal-confirm ${
+              action === "transfer" && targetStage === "reject"
+                ? "btn-reject"
+                : ""
+            }`}
             disabled={saving || insufficientStock}
             onClick={handleConfirm}
           >
@@ -607,13 +894,16 @@ function ProductLandingContent() {
               : action === "in"
                 ? `CONFIRM +${quantity} ${STAGE_META[stage].short} IN`
                 : action === "out"
-                  ? `CONFIRM −${quantity} ${STAGE_META[stage].short} OUT`
-                  : `MOVE ${quantity} ${STAGE_META[stage].short} → ${STAGE_META[targetStage].short}`}
+                  ? `CONFIRM −${quantity} ${STAGE_META[stage].short} OUT (${reason.toUpperCase()})`
+                  : targetStage === "reject"
+                    ? `REJECT ${quantity} ${STAGE_META[stage].short} → REJECT INVENTORY`
+                    : `MOVE ${quantity} ${STAGE_META[stage].short} → ${STAGE_META[targetStage].short}`}
           </button>
 
           {insufficientStock && (
             <p className="portal-message error" role="alert">
-              Not enough stock in {STAGE_META[stage].label} (available: {activeStageBalance}).
+              Not enough stock in {STAGE_META[stage].label} (available:{" "}
+              {activeStageBalance}).
             </p>
           )}
           {feedback && (
@@ -628,7 +918,7 @@ function ProductLandingContent() {
               ? "Synced live with Google Sheets."
               : storageMode === "local-json"
                 ? "Saved to server data/inventory-store.json."
-                : "Running in browser/memory cache — add GOOGLE_SHEETS_WEBHOOK_URL for multi-device cloud sync."}
+                : "Running in browser/memory cache — ready for Google Sheets webhook."}
           </p>
         </section>
 
@@ -637,10 +927,14 @@ function ProductLandingContent() {
           <section className="recent-movements">
             <div className="section-heading">
               <div>
-                <span className="portal-eyebrow">HISTORY FOR {selectedVariant.scanCode}</span>
+                <span className="portal-eyebrow">
+                  HISTORY FOR {selectedVariant.scanCode}
+                </span>
                 <h2>Recent movements</h2>
               </div>
-              <span className="section-note">{recentForVariant.length} LOGS</span>
+              <span className="section-note">
+                {recentForVariant.length} LOGS
+              </span>
             </div>
 
             {recentForVariant.map((mv) => (
@@ -648,27 +942,33 @@ function ProductLandingContent() {
                 <div>
                   <strong>
                     {mv.action === "in"
-                      ? `Inventory In · ${STAGE_META[mv.stage].label}`
+                      ? `Inventory In · ${STAGE_META[mv.stage]?.label || mv.stage}`
                       : mv.action === "out"
-                        ? `Inventory Out · ${STAGE_META[mv.stage].label}`
-                        : `Moved ${STAGE_META[mv.stage].label} → ${STAGE_META[mv.targetStage || "polish"].label}`}
+                        ? `Inventory Out · ${STAGE_META[mv.stage]?.label || mv.stage}`
+                        : `Moved ${STAGE_META[mv.stage]?.label || mv.stage} → ${
+                            STAGE_META[mv.targetStage || "polish"]?.label ||
+                            mv.targetStage
+                          }`}
                   </strong>
                   <span>
                     {mv.reason}
                     {mv.note ? ` — ${mv.note}` : ""}
                   </span>
                   <small>
-                    {formatTime(mv.timestamp)} · After: R:{mv.balanceAfter.raw} / P:{mv.balanceAfter.polish} / S:{mv.balanceAfter.shade}
+                    {formatTime(mv.timestamp)} · After: Raw:
+                    {mv.balanceAfter.raw} / Pol:{mv.balanceAfter.polish} / RFD:
+                    {mv.balanceAfter.rfd ?? 0} / Rej:
+                    {mv.balanceAfter.reject ?? 0}
                   </small>
                 </div>
                 <b
                   style={{
                     color:
-                      mv.action === "in"
-                        ? "#52613d"
-                        : mv.action === "out"
-                          ? "#a34e40"
-                          : "#4b5563",
+                      mv.targetStage === "reject" || mv.action === "out"
+                        ? "#a34e40"
+                        : mv.action === "in"
+                          ? "#52613d"
+                          : "#3b4d34",
                   }}
                 >
                   {mv.action === "in" ? "+" : mv.action === "out" ? "−" : "⇄"}
@@ -706,7 +1006,7 @@ function ProductLandingContent() {
       <footer className="portal-bottom">
         <span>MÂZIA HOME</span>
         <span>·</span>
-        <span>RAW / POLISH / SHADE INVENTORY</span>
+        <span>RAW / POLISH / RFD / REJECT INVENTORY</span>
       </footer>
     </main>
   );

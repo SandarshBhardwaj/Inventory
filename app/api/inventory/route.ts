@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
-import type {
-  InventoryMovement,
-  StageKey,
-  VariantInventory,
+import {
+  normalizeVariantInventory,
+  type InventoryMovement,
+  type StageKey,
+  type VariantInventory,
 } from "../../../lib/catalog";
 
 export const dynamic = "force-dynamic";
@@ -17,8 +18,14 @@ type InventoryStore = {
 const STORE_PATH = path.join(process.cwd(), "data", "inventory-store.json");
 const SHEETS_WEBHOOK = process.env.GOOGLE_SHEETS_WEBHOOK_URL?.trim() || "";
 
-// In-memory fallback for read-only serverless runtimes when no Sheets webhook is set
 let memoryStore: InventoryStore = { stock: {}, movements: [] };
+
+const ALLOWED_TRANSITIONS: Record<StageKey, StageKey[]> = {
+  raw: ["polish", "reject"],
+  polish: ["rfd", "raw", "reject"],
+  rfd: ["polish", "reject"],
+  reject: ["raw", "polish"],
+};
 
 async function readStore(): Promise<{
   store: InventoryStore;
@@ -31,8 +38,12 @@ async function readStore(): Promise<{
       });
       if (res.ok) {
         const data = (await res.json()) as Partial<InventoryStore>;
+        const normalizedStock: Record<string, VariantInventory> = {};
+        for (const [k, v] of Object.entries(data.stock || {})) {
+          normalizedStock[k] = normalizeVariantInventory(v);
+        }
         const store: InventoryStore = {
-          stock: data.stock || {},
+          stock: normalizedStock,
           movements: Array.isArray(data.movements) ? data.movements : [],
         };
         memoryStore = store;
@@ -46,8 +57,12 @@ async function readStore(): Promise<{
   try {
     const raw = await fs.readFile(STORE_PATH, "utf8");
     const parsed = JSON.parse(raw) as Partial<InventoryStore>;
+    const normalizedStock: Record<string, VariantInventory> = {};
+    for (const [k, v] of Object.entries(parsed.stock || {})) {
+      normalizedStock[k] = normalizeVariantInventory(v);
+    }
     const store: InventoryStore = {
-      stock: parsed.stock || {},
+      stock: normalizedStock,
       movements: Array.isArray(parsed.movements) ? parsed.movements : [],
     };
     memoryStore = store;
@@ -89,7 +104,6 @@ async function writeStore(
     await fs.writeFile(STORE_PATH, JSON.stringify(store, null, 2), "utf8");
     return "local-json";
   } catch {
-    // Read-only filesystem (e.g. Vercel without webhook configured)
     return "memory";
   }
 }
@@ -115,7 +129,6 @@ type UpdatePayload = {
   quantity: number;
   reason?: string;
   note?: string;
-  fallbackInitialPolish?: number;
 };
 
 export async function POST(request: Request) {
@@ -130,44 +143,62 @@ export async function POST(request: Request) {
       );
     }
 
-    const validStages: StageKey[] = ["raw", "polish", "shade"];
+    const validStages: StageKey[] = ["raw", "polish", "rfd", "reject"];
     if (!validStages.includes(body.stage)) {
       return NextResponse.json({ error: "Invalid stage." }, { status: 400 });
     }
 
     const { store } = await readStore();
-    const current: VariantInventory = store.stock[body.variantId] || {
-      raw: 0,
-      polish: typeof body.fallbackInitialPolish === "number" ? body.fallbackInitialPolish : 0,
-      shade: 0,
-    };
-
+    const current = normalizeVariantInventory(store.stock[body.variantId]);
     const next: VariantInventory = { ...current };
 
     if (body.action === "in") {
+      // Only Raw (new workshop receipt) or RFD (RTO / showroom return) can receive Inventory In
+      if (body.stage !== "raw" && body.stage !== "rfd") {
+        return NextResponse.json(
+          {
+            error:
+              "Direct Inventory In is only allowed for Raw (workshop receipt) or RFD (returns/restock).",
+          },
+          { status: 400 }
+        );
+      }
       next[body.stage] = current[body.stage] + qty;
     } else if (body.action === "out") {
+      // Dispatch / Showroom / Inventory Out ONLY allowed from RFD (or scrap from Reject)
+      if (body.stage !== "rfd" && body.stage !== "reject") {
+        return NextResponse.json(
+          {
+            error:
+              "Dispatch / Inventory Out is only allowed from RFD (Ready for Dispatch) stock.",
+          },
+          { status: 400 }
+        );
+      }
       if (qty > current[body.stage]) {
         return NextResponse.json(
           {
-            error: `Not enough ${body.stage} stock (available: ${current[body.stage]}).`,
+            error: `Not enough ${body.stage.toUpperCase()} stock (available: ${current[body.stage]}).`,
           },
           { status: 400 }
         );
       }
       next[body.stage] = current[body.stage] - qty;
     } else if (body.action === "transfer") {
-      const target: StageKey = body.targetStage || "polish";
-      if (!validStages.includes(target) || target === body.stage) {
+      const target = body.targetStage;
+      const allowedTargets = ALLOWED_TRANSITIONS[body.stage] || [];
+      if (!target || !allowedTargets.includes(target)) {
         return NextResponse.json(
-          { error: "Select a different target stage for transfer." },
+          {
+            error: `Cannot move stock from ${body.stage.toUpperCase()} to ${String(target || "").toUpperCase()}.`,
+          },
           { status: 400 }
         );
       }
       if (qty > current[body.stage]) {
         return NextResponse.json(
           {
-            error: `Not enough ${body.stage} stock to move (available: ${current[body.stage]}).`,
+            error: `Not enough ${body.stage.toUpperCase()} stock to move (available: ${current[body.stage]}).`,
           },
           { status: 400 }
         );
@@ -191,7 +222,7 @@ export async function POST(request: Request) {
       sku: body.sku,
       action: body.action,
       stage: body.stage,
-      targetStage: body.action === "transfer" ? body.targetStage || "polish" : undefined,
+      targetStage: body.action === "transfer" ? body.targetStage : undefined,
       quantity: qty,
       reason: (body.reason || "Manual Update").trim(),
       note: body.note?.trim() || undefined,

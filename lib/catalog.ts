@@ -50,12 +50,13 @@ export type CatalogProduct = {
   variants: CatalogVariant[];
 };
 
-export type StageKey = "raw" | "polish" | "shade";
+export type StageKey = "raw" | "polish" | "rfd" | "reject";
 
 export type VariantInventory = {
   raw: number;
   polish: number;
-  shade: number;
+  rfd: number;
+  reject: number;
   updatedAt?: string;
 };
 
@@ -113,7 +114,6 @@ function stripHtml(html: string): string {
 
 function extractDetailField(html: string, fieldName: string): string | null {
   if (!html) return null;
-  // Matches: <strong>Finish:</strong> Matte black</li> or <b>Finish:</b> ...
   const regex = new RegExp(
     `<(?:strong|b)[^>]*>\\s*${fieldName}\\s*:?\\s*<\\/(?:strong|b)>\\s*([^<\\n]+)`,
     "i"
@@ -176,7 +176,6 @@ function inferVariantLabel(
   index: number,
   cleanSku: string | null
 ): string {
-  // 1. Trust explicit Shopify options if present and meaningful
   if (variant.options && variant.options.length > 0) {
     const joined = variant.options.map((o) => o.value).filter(Boolean).join(" / ");
     if (joined && joined.toLowerCase() !== "default title") return joined;
@@ -185,16 +184,13 @@ function inferVariantLabel(
     return variant.optionLabel;
   }
 
-  // Single variant product
   if (product.variants.length === 1) {
     return cleanSku ? `Standard (${cleanSku})` : "Standard";
   }
 
-  // 2. Infer from SKU suffix tokens (fixes Shopify CSV export "Default Title" rows)
   if (cleanSku) {
     const parts = cleanSku.toUpperCase().split(/[-_\s]+/);
     const matched: string[] = [];
-    // Check last 2 tokens for known variant descriptors
     for (const token of parts.slice(-2)) {
       if (SKU_TOKEN_LABELS[token]) {
         matched.push(SKU_TOKEN_LABELS[token]);
@@ -203,7 +199,6 @@ function inferVariantLabel(
     if (matched.length > 0) return matched.join(" · ");
   }
 
-  // 3. Infer from variant image filename (e.g. "...-03-medium-lit.jpg")
   const imgUrl = (variant.image || "").toLowerCase();
   if (imgUrl) {
     if (imgUrl.includes("terracotta")) return "Terracotta";
@@ -261,7 +256,7 @@ const catalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
         label,
         finish: variantFinish,
         image: v.image || product.image || null,
-        initialStock: typeof v.stock === "number" ? v.stock : 0,
+        initialStock: 0,
       };
     });
 
@@ -290,11 +285,6 @@ export type LookupMatch = {
   matchedBy: "variant" | "parent";
 };
 
-/**
- * Accepts a raw scanned value (full URL like https://.../p/MZ-TL-91-DRM,
- * a short code like P012, a SKU like MZ-TL-91-DRM, or legacy MZP-handle)
- * and extracts the normalized code.
- */
 export function extractCodeFromScan(rawInput: string): string {
   const trimmed = rawInput.trim();
   if (!trimmed) return "";
@@ -312,7 +302,7 @@ export function extractCodeFromScan(rawInput: string): string {
       }
     }
   } catch {
-    // Not a URL; fall through to raw code handling
+    // Not a URL; fall through
   }
 
   return trimmed.replace(/^\/?(?:p|scanner)\//i, "").trim();
@@ -322,7 +312,6 @@ export function lookupCatalogByCode(rawCode: string): LookupMatch | null {
   const normalized = extractCodeFromScan(rawCode).replace(/^'+/, "").toLowerCase();
   if (!normalized) return null;
 
-  // Pass 1: Match exact variant SKU / scanCode / id
   for (const product of catalogList) {
     for (const variant of product.variants) {
       const candidates = [
@@ -340,7 +329,6 @@ export function lookupCatalogByCode(rawCode: string): LookupMatch | null {
     }
   }
 
-  // Pass 2: Match parent shortCode, handle, or legacy MZP-HANDLE
   for (const product of catalogList) {
     const parentCandidates = [
       product.shortCode,
@@ -360,10 +348,25 @@ export function lookupCatalogByCode(rawCode: string): LookupMatch | null {
   return null;
 }
 
-export function getDefaultVariantInventory(variant: CatalogVariant): VariantInventory {
+export function normalizeVariantInventory(
+  raw?: Partial<VariantInventory> | null
+): VariantInventory {
+  return {
+    raw: Math.max(0, Number(raw?.raw) || 0),
+    polish: Math.max(0, Number(raw?.polish) || 0),
+    rfd: Math.max(0, Number(raw?.rfd) || 0),
+    reject: Math.max(0, Number(raw?.reject) || 0),
+    updatedAt: raw?.updatedAt,
+  };
+}
+
+export function getDefaultVariantInventory(
+  _variant?: CatalogVariant
+): VariantInventory {
   return {
     raw: 0,
-    polish: variant.initialStock ?? 0,
-    shade: 0,
+    polish: 0,
+    rfd: 0,
+    reject: 0,
   };
 }

@@ -6,10 +6,13 @@ import type {
   StageKey,
   VariantInventory,
 } from "./catalog";
-import { getDefaultVariantInventory } from "./catalog";
+import {
+  getDefaultVariantInventory,
+  normalizeVariantInventory,
+} from "./catalog";
 
-const STOCK_CACHE_KEY = "mazia-inventory-stages-v2";
-const MOVEMENTS_CACHE_KEY = "mazia-inventory-movements-v2";
+const STOCK_CACHE_KEY = "mazia-inventory-stages-v3";
+const MOVEMENTS_CACHE_KEY = "mazia-inventory-movements-v3";
 
 export type InventorySnapshot = {
   stock: Record<string, VariantInventory>;
@@ -17,10 +20,25 @@ export type InventorySnapshot = {
   mode: "google-sheets" | "local-json" | "memory" | "local-cache";
 };
 
+function normalizeStockMap(
+  rawMap: Record<string, Partial<VariantInventory>> | undefined
+): Record<string, VariantInventory> {
+  const out: Record<string, VariantInventory> = {};
+  if (!rawMap) return out;
+  for (const [k, v] of Object.entries(rawMap)) {
+    out[k] = normalizeVariantInventory(v);
+  }
+  return out;
+}
+
 function readLocalCache(): InventorySnapshot {
   try {
-    const stock = JSON.parse(localStorage.getItem(STOCK_CACHE_KEY) || "{}");
-    const movements = JSON.parse(localStorage.getItem(MOVEMENTS_CACHE_KEY) || "[]");
+    const stock = normalizeStockMap(
+      JSON.parse(localStorage.getItem(STOCK_CACHE_KEY) || "{}")
+    );
+    const movements = JSON.parse(
+      localStorage.getItem(MOVEMENTS_CACHE_KEY) || "[]"
+    );
     return { stock, movements, mode: "local-cache" };
   } catch {
     return { stock: {}, movements: [], mode: "local-cache" };
@@ -47,8 +65,9 @@ export async function fetchInventorySnapshot(): Promise<InventorySnapshot> {
   try {
     const res = await fetch("/api/inventory", { cache: "no-store" });
     if (!res.ok) return cached;
-    const data = (await res.json()) as InventorySnapshot;
-    const mergedStock = { ...cached.stock, ...(data.stock || {}) };
+    const data = await res.json();
+    const serverStock = normalizeStockMap(data.stock);
+    const mergedStock = { ...cached.stock, ...serverStock };
     const movements =
       Array.isArray(data.movements) && data.movements.length > 0
         ? data.movements
@@ -64,7 +83,9 @@ export function resolveVariantStock(
   stockMap: Record<string, VariantInventory>,
   variant: CatalogVariant
 ): VariantInventory {
-  return stockMap[variant.id] || getDefaultVariantInventory(variant);
+  return stockMap[variant.id]
+    ? normalizeVariantInventory(stockMap[variant.id])
+    : getDefaultVariantInventory(variant);
 }
 
 export async function submitInventoryChange(params: {
@@ -95,7 +116,6 @@ export async function submitInventoryChange(params: {
     quantity: params.quantity,
     reason: params.reason,
     note: params.note,
-    fallbackInitialPolish: params.variant.initialStock,
   };
 
   try {
@@ -109,21 +129,25 @@ export async function submitInventoryChange(params: {
       return { ok: false, error: data.error || "Could not update stock." };
     }
 
+    const normalizedBalance = normalizeVariantInventory(data.balance);
     const cached = readLocalCache();
     const updatedStock = {
       ...cached.stock,
-      [params.variant.id]: data.balance,
+      [params.variant.id]: normalizedBalance,
     };
     const updatedMovements = [data.movement, ...cached.movements].slice(0, 200);
     writeLocalCache(updatedStock, updatedMovements);
 
     return {
       ok: true,
-      balance: data.balance,
+      balance: normalizedBalance,
       movement: data.movement,
       mode: data.mode,
     };
   } catch {
-    return { ok: false, error: "Network error — could not reach inventory server." };
+    return {
+      ok: false,
+      error: "Network error — could not reach inventory server.",
+    };
   }
 }

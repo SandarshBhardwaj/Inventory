@@ -59,7 +59,8 @@ export default function Workspace() {
     let totalVariants = 0;
     let rawTotal = 0;
     let polishTotal = 0;
-    let shadeTotal = 0;
+    let rfdTotal = 0;
+    let rejectTotal = 0;
     let readySkus = 0;
 
     products.forEach((p) => {
@@ -69,11 +70,19 @@ export default function Workspace() {
         const inv = resolveVariantStock(stockMap, v);
         rawTotal += inv.raw;
         polishTotal += inv.polish;
-        shadeTotal += inv.shade;
+        rfdTotal += inv.rfd;
+        rejectTotal += inv.reject;
       });
     });
 
-    return { totalVariants, readySkus, rawTotal, polishTotal, shadeTotal };
+    return {
+      totalVariants,
+      readySkus,
+      rawTotal,
+      polishTotal,
+      rfdTotal,
+      rejectTotal,
+    };
   }, [stockMap]);
 
   const searchResults = useMemo((): SearchResult[] => {
@@ -145,7 +154,8 @@ export default function Workspace() {
       "Note",
       "Raw After",
       "Polish After",
-      "Shade After",
+      "RFD After",
+      "Reject After",
     ];
     const rows = movements.map((m) => [
       m.timestamp,
@@ -160,7 +170,8 @@ export default function Workspace() {
       m.note || "",
       String(m.balanceAfter.raw),
       String(m.balanceAfter.polish),
-      String(m.balanceAfter.shade),
+      String(m.balanceAfter.rfd ?? 0),
+      String(m.balanceAfter.reject ?? 0),
     ]);
     const csv = [headers, ...rows]
       .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
@@ -325,37 +336,37 @@ export default function Workspace() {
               <div>
                 <h2>Inventory Overview.</h2>
                 <p>
-                  Separate tracking for Raw, Polish, and Shade across every SKU
-                  variant.
+                  Separate tracking for Raw, Polish, RFD (Ready for Dispatch),
+                  and Reject across every SKU variant.
                 </p>
               </div>
-              <span className="date-label">MAZIA INVENTORY · V2.1</span>
+              <span className="date-label">MAZIA INVENTORY · V2.2</span>
             </div>
 
             <div className="overview-cards">
               <div className="overview-card">
                 <span>RAW STOCK</span>
                 <strong>{totals.rawTotal}</strong>
-                <small>Workshop base units</small>
+                <small>Workshop unfinished</small>
               </div>
 
               <div className="overview-card">
                 <span>POLISH STOCK</span>
                 <strong>{totals.polishTotal}</strong>
-                <small>Finished ready units</small>
+                <small>In polishing &amp; finishing</small>
               </div>
 
               <div className="overview-card">
-                <span>SHADE STOCK</span>
-                <strong>{totals.shadeTotal}</strong>
-                <small>Shades tracked separately</small>
+                <span>RFD STOCK</span>
+                <strong>{totals.rfdTotal}</strong>
+                <small>Ready for dispatch</small>
               </div>
 
               <div className="overview-card">
-                <span>CATALOGUE</span>
-                <strong>{totals.totalVariants}</strong>
+                <span>REJECT STOCK</span>
+                <strong>{totals.rejectTotal}</strong>
                 <small>
-                  {products.length} items · {totals.readySkus} SKUs
+                  {products.length} items · {totals.totalVariants} SKUs
                 </small>
               </div>
             </div>
@@ -388,8 +399,8 @@ export default function Workspace() {
                 <span className="panel-eyebrow">LIVE STAGE INVENTORY</span>
                 <h2>All products.</h2>
                 <p>
-                  Tap any product to inspect per-SKU Raw, Polish, and Shade
-                  stock or open its mobile landing page.
+                  Tap any product to inspect per-SKU Raw, Polish, RFD, and
+                  Reject stock or open its mobile landing page.
                 </p>
               </div>
 
@@ -461,8 +472,11 @@ export default function Workspace() {
                             <span className="stage-pill stage-polish">
                               Polish: {inv.polish}
                             </span>
-                            <span className="stage-pill stage-shade">
-                              Shade: {inv.shade}
+                            <span className="stage-pill stage-rfd">
+                              RFD: {inv.rfd}
+                            </span>
+                            <span className="stage-pill stage-reject">
+                              Reject: {inv.reject}
                             </span>
                           </div>
 
@@ -491,10 +505,11 @@ export default function Workspace() {
                       return {
                         raw: acc.raw + inv.raw,
                         polish: acc.polish + inv.polish,
-                        shade: acc.shade + inv.shade,
+                        rfd: acc.rfd + inv.rfd,
+                        reject: acc.reject + inv.reject,
                       };
                     },
-                    { raw: 0, polish: 0, shade: 0 }
+                    { raw: 0, polish: 0, rfd: 0, reject: 0 }
                   );
 
                   return (
@@ -532,8 +547,9 @@ export default function Workspace() {
 
                         <div className="product-card-footer">
                           <span>
-                            R:{pTotals.raw} · P:{pTotals.polish} · S:
-                            {pTotals.shade}
+                            R:{pTotals.raw} · P:{pTotals.polish} · RFD:
+                            {pTotals.rfd}
+                            {pTotals.reject > 0 ? ` · Rej:${pTotals.reject}` : ""}
                           </span>
                           <span>View →</span>
                         </div>
@@ -579,7 +595,7 @@ export default function Workspace() {
             {movements.length === 0 ? (
               <p style={{ color: "#7a7b6f", fontSize: 13 }}>
                 No stock movements logged yet. Open any product&apos;s landing
-                page or scan a QR label to log Inventory In / Out.
+                page or scan a QR label to log inventory updates.
               </p>
             ) : (
               <div className="activity-table-wrap">
@@ -617,7 +633,7 @@ export default function Workspace() {
                             {mv.action}
                           </span>
                         </td>
-                        <td style={{ textTransform: "capitalize" }}>
+                        <td style={{ textTransform: "uppercase" }}>
                           {mv.action === "transfer"
                             ? `${mv.stage} → ${mv.targetStage}`
                             : mv.stage}
@@ -642,7 +658,8 @@ export default function Workspace() {
                         </td>
                         <td style={{ whiteSpace: "nowrap" }}>
                           R:{mv.balanceAfter.raw} · P:{mv.balanceAfter.polish} ·
-                          S:{mv.balanceAfter.shade}
+                          RFD:{mv.balanceAfter.rfd ?? 0} · Rej:
+                          {mv.balanceAfter.reject ?? 0}
                         </td>
                       </tr>
                     ))}

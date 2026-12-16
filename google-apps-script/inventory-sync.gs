@@ -1,11 +1,11 @@
 /**
- * OPTIONAL: Zero-Cost Multi-Device Sync via Google Sheets
- * -------------------------------------------------------
- * 1. Open a Google Sheet -> Extensions -> Apps Script
+ * Multi-Device Cloud Sync via Google Sheets (Raw / Polish / RFD / Reject)
+ * -----------------------------------------------------------------------
+ * 1. Open your Google Sheet -> Extensions -> Apps Script
  * 2. Paste this code -> Deploy -> New deployment -> Web app
  *    - Execute as: Me
  *    - Who has access: Anyone
- * 3. Copy the Web App URL and add to your Next.js `.env.local`:
+ * 3. Copy the Web App URL into `.env.local` and Vercel Environment Variables:
  *    GOOGLE_SHEETS_WEBHOOK_URL=https://script.google.com/macros/s/.../exec
  */
 
@@ -25,11 +25,12 @@ function getOrCreateSheet(ss, name, headers) {
 function doGet(e) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const stockSheet = getOrCreateSheet(ss, STOCK_SHEET_NAME, [
-    "Variant ID", "SKU", "Product", "Variant", "Raw", "Polish", "Shade", "Updated At"
+    "Variant ID", "SKU", "Product", "Variant", "Raw", "Polish", "RFD", "Reject", "Updated At"
   ]);
   const logSheet = getOrCreateSheet(ss, LOG_SHEET_NAME, [
     "ID", "Timestamp", "SKU", "Product", "Variant", "Action", "Stage", "Target Stage",
-    "Qty", "Reason", "Note", "Raw After", "Polish After", "Shade After", "Variant ID", "Product Handle"
+    "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After",
+    "Variant ID", "Product Handle"
   ]);
 
   const stock = {};
@@ -40,8 +41,9 @@ function doGet(e) {
     stock[String(row[0])] = {
       raw: Number(row[4]) || 0,
       polish: Number(row[5]) || 0,
-      shade: Number(row[6]) || 0,
-      updatedAt: String(row[7] || ""),
+      rfd: Number(row[6]) || 0,
+      reject: Number(row[7]) || 0,
+      updatedAt: String(row[8] || ""),
     };
   }
 
@@ -65,10 +67,11 @@ function doGet(e) {
       balanceAfter: {
         raw: Number(r[11]) || 0,
         polish: Number(r[12]) || 0,
-        shade: Number(r[13]) || 0,
+        rfd: Number(r[13]) || 0,
+        reject: Number(r[14]) || 0,
       },
-      variantId: String(r[14] || ""),
-      productHandle: String(r[15] || ""),
+      variantId: String(r[15] || ""),
+      productHandle: String(r[16] || ""),
     });
   }
 
@@ -81,18 +84,18 @@ function doPost(e) {
   const payload = JSON.parse(e.postData.contents);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const stockSheet = getOrCreateSheet(ss, STOCK_SHEET_NAME, [
-    "Variant ID", "SKU", "Product", "Variant", "Raw", "Polish", "Shade", "Updated At"
+    "Variant ID", "SKU", "Product", "Variant", "Raw", "Polish", "RFD", "Reject", "Updated At"
   ]);
   const logSheet = getOrCreateSheet(ss, LOG_SHEET_NAME, [
     "ID", "Timestamp", "SKU", "Product", "Variant", "Action", "Stage", "Target Stage",
-    "Qty", "Reason", "Note", "Raw After", "Polish After", "Shade After", "Variant ID", "Product Handle"
+    "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After",
+    "Variant ID", "Product Handle"
   ]);
 
   const variantId = String(payload.variantId);
-  const balance = payload.balance || { raw: 0, polish: 0, shade: 0 };
+  const balance = payload.balance || { raw: 0, polish: 0, rfd: 0, reject: 0 };
   const now = new Date().toISOString();
 
-  // Upsert into Inventory_Stock
   const data = stockSheet.getDataRange().getValues();
   let foundRow = -1;
   for (let i = 1; i < data.length; i++) {
@@ -109,7 +112,8 @@ function doPost(e) {
     payload.variantLabel || "",
     Number(balance.raw) || 0,
     Number(balance.polish) || 0,
-    Number(balance.shade) || 0,
+    Number(balance.rfd) || 0,
+    Number(balance.reject) || 0,
     now,
   ];
 
@@ -119,7 +123,6 @@ function doPost(e) {
     stockSheet.appendRow(rowValues);
   }
 
-  // Append movement log
   const mv = payload.movement;
   if (mv) {
     logSheet.appendRow([
@@ -136,7 +139,8 @@ function doPost(e) {
       mv.note || "",
       balance.raw,
       balance.polish,
-      balance.shade,
+      balance.rfd,
+      balance.reject,
       mv.variantId,
       mv.productHandle,
     ]);
