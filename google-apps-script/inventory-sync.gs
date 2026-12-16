@@ -1,6 +1,6 @@
 /**
- * Multi-Device Cloud Sync via Google Sheets (Raw / Polish / RFD / Reject)
- * -----------------------------------------------------------------------
+ * Multi-Device Cloud Sync via Google Sheets (Raw / Polish / RFD / Reject / RTO)
+ * -----------------------------------------------------------------------------
  * 1. Open your Google Sheet -> Extensions -> Apps Script
  * 2. Paste this code -> Deploy -> New deployment -> Web app
  *    - Execute as: Me
@@ -25,11 +25,11 @@ function getOrCreateSheet(ss, name, headers) {
 function doGet(e) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const stockSheet = getOrCreateSheet(ss, STOCK_SHEET_NAME, [
-    "Variant ID", "SKU", "Product", "Variant", "Raw", "Polish", "RFD", "Reject", "Updated At"
+    "Variant ID", "SKU", "Product", "Variant", "Raw", "Polish", "RFD", "Reject", "RTO", "Updated At"
   ]);
   const logSheet = getOrCreateSheet(ss, LOG_SHEET_NAME, [
     "ID", "Timestamp", "SKU", "Product", "Variant", "Action", "Stage", "Target Stage",
-    "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After",
+    "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After", "RTO After",
     "Variant ID", "Product Handle"
   ]);
 
@@ -43,7 +43,8 @@ function doGet(e) {
       polish: Number(row[5]) || 0,
       rfd: Number(row[6]) || 0,
       reject: Number(row[7]) || 0,
-      updatedAt: String(row[8] || ""),
+      rto: Number(row[8]) || 0,
+      updatedAt: String(row[9] || ""),
     };
   }
 
@@ -69,9 +70,10 @@ function doGet(e) {
         polish: Number(r[12]) || 0,
         rfd: Number(r[13]) || 0,
         reject: Number(r[14]) || 0,
+        rto: Number(r[15]) || 0,
       },
-      variantId: String(r[15] || ""),
-      productHandle: String(r[16] || ""),
+      variantId: String(r[16] || ""),
+      productHandle: String(r[17] || ""),
     });
   }
 
@@ -84,16 +86,16 @@ function doPost(e) {
   const payload = JSON.parse(e.postData.contents);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const stockSheet = getOrCreateSheet(ss, STOCK_SHEET_NAME, [
-    "Variant ID", "SKU", "Product", "Variant", "Raw", "Polish", "RFD", "Reject", "Updated At"
+    "Variant ID", "SKU", "Product", "Variant", "Raw", "Polish", "RFD", "Reject", "RTO", "Updated At"
   ]);
   const logSheet = getOrCreateSheet(ss, LOG_SHEET_NAME, [
     "ID", "Timestamp", "SKU", "Product", "Variant", "Action", "Stage", "Target Stage",
-    "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After",
+    "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After", "RTO After",
     "Variant ID", "Product Handle"
   ]);
 
   const variantId = String(payload.variantId);
-  const balance = payload.balance || { raw: 0, polish: 0, rfd: 0, reject: 0 };
+  const balance = payload.balance || { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 };
   const now = new Date().toISOString();
 
   const data = stockSheet.getDataRange().getValues();
@@ -114,6 +116,7 @@ function doPost(e) {
     Number(balance.polish) || 0,
     Number(balance.rfd) || 0,
     Number(balance.reject) || 0,
+    Number(balance.rto) || 0,
     now,
   ];
 
@@ -141,6 +144,7 @@ function doPost(e) {
       balance.polish,
       balance.rfd,
       balance.reject,
+      balance.rto,
       mv.variantId,
       mv.productHandle,
     ]);

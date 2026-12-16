@@ -1,8 +1,9 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
+  ALL_STAGES,
   lookupCatalogByCode,
   type InventoryMovement,
   type StageKey,
@@ -38,6 +39,11 @@ const STAGE_META: Record<
     label: "Reject",
     short: "REJECT",
     desc: "Defective / rejected stock",
+  },
+  rto: {
+    label: "RTO",
+    short: "RTO",
+    desc: "Courier return · RTO QC",
   },
 };
 
@@ -134,6 +140,40 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
       ],
     },
   ],
+  rto: [
+    {
+      target: "rfd",
+      title: "RTO QC Pass → RFD",
+      subtitle: "RTO → RFD (Good condition, ready to re-dispatch)",
+      tone: "forward",
+      reasons: [
+        "RTO QC Passed · Intact",
+        "Repackaged for Dispatch",
+        "Customer Undelivered · Clean",
+      ],
+    },
+    {
+      target: "polish",
+      title: "RTO → Repolish",
+      subtitle: "RTO → Polish (Minor scuff / touch-up needed)",
+      tone: "rework",
+      reasons: [
+        "Minor Transit Scuff · Repolish",
+        "Surface Touch-Up Required",
+      ],
+    },
+    {
+      target: "reject",
+      title: "RTO Damaged → Reject",
+      subtitle: "RTO → Reject Inventory (Broken in transit)",
+      tone: "reject",
+      reasons: [
+        "Damaged in Courier Transit",
+        "Broken / Cracked RTO",
+        "RTO QC Rejected",
+      ],
+    },
+  ],
   reject: [
     {
       target: "raw",
@@ -167,9 +207,14 @@ const IN_REASONS_BY_STAGE: Partial<Record<StageKey, string[]>> = {
     "Stock Audit (+)",
   ],
   rfd: [
-    "RTO Restock",
     "Showroom Return",
     "Opening / Audit Stock (+)",
+  ],
+  rto: [
+    "Courier RTO Parcel Received",
+    "Delhivery / 3PL RTO Return",
+    "Undelivered Order Return",
+    "RTO Audit (+)",
   ],
 };
 
@@ -194,8 +239,10 @@ function formatTime(iso: string): string {
 
 function ProductLandingContent() {
   const params = useParams<{ code: string }>();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const rawCode = decodeURIComponent(String(params.code || "")).trim();
+  const initialStageParam = (searchParams.get("stage") || "").toLowerCase() as StageKey;
 
   const match = useMemo(() => lookupCatalogByCode(rawCode), [rawCode]);
   const product = match?.product || null;
@@ -206,7 +253,6 @@ function ProductLandingContent() {
   const [storageMode, setStorageMode] = useState<string>("loading");
   const [loading, setLoading] = useState(true);
 
-  // Default stage is RFD (Ready for Dispatch)
   const [stage, setStage] = useState<StageKey>("rfd");
   const [action, setAction] = useState<"in" | "out" | "transfer">("out");
   const [targetStage, setTargetStage] = useState<StageKey>("polish");
@@ -228,7 +274,12 @@ function ProductLandingContent() {
     }
     setQuantity(1);
     setFeedback(null);
-  }, [rawCode, match, product]);
+
+    if (ALL_STAGES.includes(initialStageParam)) {
+      selectStageCard(initialStageParam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawCode, match, product, initialStageParam]);
 
   useEffect(() => {
     let active = true;
@@ -254,7 +305,9 @@ function ProductLandingContent() {
   }, [product, selectedVariantId]);
 
   const currentInventory = useMemo(() => {
-    if (!selectedVariant) return { raw: 0, polish: 0, rfd: 0, reject: 0 };
+    if (!selectedVariant) {
+      return { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 };
+    }
     return resolveVariantStock(stockMap, selectedVariant);
   }, [stockMap, selectedVariant]);
 
@@ -265,30 +318,30 @@ function ProductLandingContent() {
       .slice(0, 8);
   }, [movements, selectedVariant]);
 
-  // Switch active stage card and enforce strict allowed action + destination + reason
   function selectStageCard(nextStage: StageKey) {
     setStage(nextStage);
     setFeedback(null);
 
     if (nextStage === "raw") {
-      // Raw defaults to Move Stage (Raw -> Polish or Raw -> Reject)
       setAction("transfer");
       const firstOpt = TRANSFER_OPTIONS_BY_STAGE.raw[0];
       setTargetStage(firstOpt.target);
       setReason(firstOpt.reasons[0]);
     } else if (nextStage === "polish") {
-      // Polish ONLY allows Move Stage (Polish -> RFD, Polish -> Raw repolish, Polish -> Reject)
       setAction("transfer");
       const firstOpt = TRANSFER_OPTIONS_BY_STAGE.polish[0];
       setTargetStage(firstOpt.target);
       setReason(firstOpt.reasons[0]);
     } else if (nextStage === "rfd") {
-      // RFD defaults to Inventory Out (Order Dispatch / Showroom)
       setAction("out");
       setTargetStage("polish");
       setReason(RFD_OUT_REASONS[0]);
+    } else if (nextStage === "rto") {
+      setAction("transfer");
+      const firstOpt = TRANSFER_OPTIONS_BY_STAGE.rto[0];
+      setTargetStage(firstOpt.target);
+      setReason(firstOpt.reasons[0]);
     } else if (nextStage === "reject") {
-      // Reject defaults to Recover / Rework
       setAction("transfer");
       const firstOpt = TRANSFER_OPTIONS_BY_STAGE.reject[0];
       setTargetStage(firstOpt.target);
@@ -321,7 +374,6 @@ function ProductLandingContent() {
     setFeedback(null);
   }
 
-  // Compute current dropdown reasons based on (stage, action, targetStage)
   const activeReasons = useMemo(() => {
     if (action === "transfer") {
       const opt =
@@ -458,7 +510,10 @@ function ProductLandingContent() {
   }
 
   const activeTotal =
-    currentInventory.raw + currentInventory.polish + currentInventory.rfd;
+    currentInventory.raw +
+    currentInventory.polish +
+    currentInventory.rfd +
+    currentInventory.rto;
   const activeStageBalance = currentInventory[stage];
   const projectedBalance =
     action === "in"
@@ -491,7 +546,7 @@ function ProductLandingContent() {
             </span>
             <h1>{product.title}</h1>
             <p>
-              Manage separate Raw, Polish, RFD, and Reject stock per SKU
+              Manage separate Raw, Polish, RFD, Reject, and RTO stock per SKU
               variant.
             </p>
           </div>
@@ -592,6 +647,9 @@ function ProductLandingContent() {
                         <span>Raw:{vStock.raw}</span>
                         <span>Pol:{vStock.polish}</span>
                         <span className="pill-rfd">RFD:{vStock.rfd}</span>
+                        {vStock.rto > 0 && (
+                          <span className="pill-rto">RTO:{vStock.rto}</span>
+                        )}
                         {vStock.reject > 0 && (
                           <span className="pill-rej">Rej:{vStock.reject}</span>
                         )}
@@ -628,24 +686,44 @@ function ProductLandingContent() {
           })}
         </section>
 
-        {/* REJECT INVENTORY BAR (TAP TO INSPECT / RECOVER / SCRAP) */}
-        <button
-          type="button"
-          className={`reject-strip-card ${stage === "reject" ? "active" : ""}`}
-          onClick={() => selectStageCard("reject")}
-        >
-          <div className="reject-strip-left">
-            <span className="reject-dot" />
-            <div>
-              <strong>Reject Inventory</strong>
-              <small>Defective / rejected units held separately</small>
+        {/* SECONDARY ROW: RTO INVENTORY & REJECT INVENTORY */}
+        <div className="secondary-buckets-grid">
+          <button
+            type="button"
+            className={`bucket-strip-card bucket-rto ${stage === "rto" ? "active" : ""}`}
+            onClick={() => selectStageCard("rto")}
+          >
+            <div className="bucket-strip-left">
+              <span className="bucket-dot dot-rto" />
+              <div>
+                <strong>RTO Inventory</strong>
+                <small>Courier returns awaiting QC</small>
+              </div>
             </div>
-          </div>
-          <div className="reject-strip-right">
-            <strong>{currentInventory.reject}</strong>
-            <span>{stage === "reject" ? "SELECTED" : "TAP TO MANAGE"}</span>
-          </div>
-        </button>
+            <div className="bucket-strip-right">
+              <strong>{currentInventory.rto}</strong>
+              <span>{stage === "rto" ? "SELECTED" : "MANAGE"}</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className={`bucket-strip-card bucket-reject ${stage === "reject" ? "active" : ""}`}
+            onClick={() => selectStageCard("reject")}
+          >
+            <div className="bucket-strip-left">
+              <span className="bucket-dot dot-reject" />
+              <div>
+                <strong>Reject Inventory</strong>
+                <small>Defective / rejected units</small>
+              </div>
+            </div>
+            <div className="bucket-strip-right">
+              <strong>{currentInventory.reject}</strong>
+              <span>{stage === "reject" ? "SELECTED" : "MANAGE"}</span>
+            </div>
+          </button>
+        </div>
 
         {/* STAGE-LOCKED INVENTORY MOVEMENT PANEL */}
         <section className="portal-panel operation-panel">
@@ -661,7 +739,9 @@ function ProductLandingContent() {
                     ? "Move Polish to RFD or rework"
                     : stage === "rfd"
                       ? "Dispatch, showroom, or return RFD"
-                      : "Manage Reject stock"}
+                      : stage === "rto"
+                        ? "Receive or QC route RTO stock"
+                        : "Manage Reject stock"}
               </h2>
             </div>
             <span className="section-note">
@@ -718,7 +798,26 @@ function ProductLandingContent() {
                 className={action === "in" ? "active tab-in" : ""}
                 onClick={() => handleActionTabChange("in")}
               >
-                + RTO / Return In
+                + Return In
+              </button>
+            </div>
+          )}
+
+          {stage === "rto" && (
+            <div className="operation-tabs two-tabs">
+              <button
+                type="button"
+                className={action === "transfer" ? "active" : ""}
+                onClick={() => handleActionTabChange("transfer")}
+              >
+                ⇄ Route RTO (RFD / Polish / Reject)
+              </button>
+              <button
+                type="button"
+                className={action === "in" ? "active tab-in" : ""}
+                onClick={() => handleActionTabChange("in")}
+              >
+                + Receive RTO In
               </button>
             </div>
           )}
@@ -843,11 +942,11 @@ function ProductLandingContent() {
           </div>
 
           <label className="field-label reason-field">
-            OPTIONAL NOTE (ORDER ID / ARTISAN / BATCH)
+            OPTIONAL NOTE (ORDER ID / AWB / ARTISAN)
             <input
               type="text"
               className="portal-text-input"
-              placeholder="e.g. Order #1284, Showroom Delhi, or Polish Batch B"
+              placeholder="e.g. Order #1284, AWB 1492..., or Polish Batch B"
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
@@ -913,12 +1012,8 @@ function ProductLandingContent() {
           )}
 
           <p className="local-note">
-            Sync mode: <strong>{storageMode}</strong>.{" "}
-            {storageMode === "google-sheets"
-              ? "Synced live with Google Sheets."
-              : storageMode === "local-json"
-                ? "Saved to server data/inventory-store.json."
-                : "Running in browser/memory cache — ready for Google Sheets webhook."}
+            Sync mode: <strong>{storageMode}</strong> — updates reflect live in
+            the Workspace Dashboard.
           </p>
         </section>
 
@@ -958,7 +1053,8 @@ function ProductLandingContent() {
                     {formatTime(mv.timestamp)} · After: Raw:
                     {mv.balanceAfter.raw} / Pol:{mv.balanceAfter.polish} / RFD:
                     {mv.balanceAfter.rfd ?? 0} / Rej:
-                    {mv.balanceAfter.reject ?? 0}
+                    {mv.balanceAfter.reject ?? 0} / RTO:
+                    {mv.balanceAfter.rto ?? 0}
                   </small>
                 </div>
                 <b
@@ -1006,7 +1102,7 @@ function ProductLandingContent() {
       <footer className="portal-bottom">
         <span>MÂZIA HOME</span>
         <span>·</span>
-        <span>RAW / POLISH / RFD / REJECT INVENTORY</span>
+        <span>RAW / POLISH / RFD / REJECT / RTO</span>
       </footer>
     </main>
   );

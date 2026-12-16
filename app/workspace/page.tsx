@@ -1,16 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   getAllProducts,
   type CatalogProduct,
   type CatalogVariant,
   type InventoryMovement,
+  type StageKey,
   type VariantInventory,
 } from "../../lib/catalog";
 import {
   fetchInventorySnapshot,
+  INVENTORY_CHANNEL_NAME,
+  MOVEMENTS_CACHE_KEY,
+  readLocalInventoryCache,
   resolveVariantStock,
+  STOCK_CACHE_KEY,
+  type LiveSyncMessage,
 } from "../../lib/inventoryClient";
 import BarcodeStudio from "./BarcodeStudio";
 import "./workspace-upgrades.css";
@@ -21,6 +27,20 @@ type SearchResult = {
   matchType: string;
   matchedValue: string;
 };
+
+type StageCardConfig = {
+  key: StageKey;
+  title: string;
+  subtitle: string;
+};
+
+const STAGE_CARDS: StageCardConfig[] = [
+  { key: "raw", title: "RAW STOCK", subtitle: "Workshop unfinished" },
+  { key: "polish", title: "POLISH STOCK", subtitle: "In polishing & finishing" },
+  { key: "rfd", title: "RFD STOCK", subtitle: "Ready for dispatch" },
+  { key: "reject", title: "REJECT STOCK", subtitle: "Defective / rejected" },
+  { key: "rto", title: "RTO STOCK", subtitle: "Return to origin · QC" },
+];
 
 const products = getAllProducts();
 
@@ -44,16 +64,106 @@ export default function Workspace() {
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [syncMode, setSyncMode] = useState<string>("loading");
 
-  async function refreshInventory() {
+  // Overview clickable stage drill-down state
+  const [activeStageDrill, setActiveStageDrill] = useState<StageKey | null>(
+    null
+  );
+  const [drillOnlyInStock, setDrillOnlyInStock] = useState<boolean>(true);
+  const [drillSearch, setDrillSearch] = useState<string>("");
+  const [recentlyUpdatedIds, setRecentlyUpdatedIds] = useState<
+    Record<string, number>
+  >({});
+
+  const drillPanelRef = useRef<HTMLDivElement>(null);
+
+  const markVariantUpdated = useCallback((variantId: string) => {
+    setRecentlyUpdatedIds((prev) => ({ ...prev, [variantId]: Date.now() }));
+    setTimeout(() => {
+      setRecentlyUpdatedIds((prev) => {
+        const next = { ...prev };
+        delete next[variantId];
+        return next;
+      });
+    }, 4500);
+  }, []);
+
+  const refreshInventory = useCallback(async () => {
     const snap = await fetchInventorySnapshot();
-    setStockMap(snap.stock);
+    setStockMap((prev) => {
+      // Detect any variant whose counts changed since last poll so we can highlight it live
+      for (const [vid, inv] of Object.entries(snap.stock)) {
+        const old = prev[vid];
+        if (
+          old &&
+          (old.raw !== inv.raw ||
+            old.polish !== inv.polish ||
+            old.rfd !== inv.rfd ||
+            old.reject !== inv.reject ||
+            old.rto !== inv.rto)
+        ) {
+          markVariantUpdated(vid);
+        }
+      }
+      return snap.stock;
+    });
     setMovements(snap.movements);
     setSyncMode(snap.mode);
-  }
+  }, [markVariantUpdated]);
 
+  // Initial load + Real-time cross-tab BroadcastChannel + storage + visibility + 4s live polling
   useEffect(() => {
     refreshInventory();
-  }, []);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+        bc = new BroadcastChannel(INVENTORY_CHANNEL_NAME);
+        bc.onmessage = (event: MessageEvent<LiveSyncMessage>) => {
+          if (event.data?.type === "INVENTORY_UPDATED") {
+            setStockMap(event.data.stock);
+            setMovements(event.data.movements);
+            if (event.data.variantId) {
+              markVariantUpdated(event.data.variantId);
+            }
+          }
+        };
+      }
+    } catch {
+      // Ignore if BroadcastChannel is unavailable
+    }
+
+    function onStorage(e: StorageEvent) {
+      if (e.key === STOCK_CACHE_KEY || e.key === MOVEMENTS_CACHE_KEY) {
+        const snap = readLocalInventoryCache();
+        setStockMap(snap.stock);
+        setMovements(snap.movements);
+      }
+    }
+
+    function onVisibilityOrFocus() {
+      if (document.visibilityState === "visible") {
+        refreshInventory();
+      }
+    }
+
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+
+    const pollTimer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refreshInventory();
+      }
+    }, 4000);
+
+    return () => {
+      if (bc) bc.close();
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      clearInterval(pollTimer);
+    };
+  }, [refreshInventory, markVariantUpdated]);
 
   const totals = useMemo(() => {
     let totalVariants = 0;
@@ -61,7 +171,16 @@ export default function Workspace() {
     let polishTotal = 0;
     let rfdTotal = 0;
     let rejectTotal = 0;
+    let rtoTotal = 0;
     let readySkus = 0;
+
+    const skuCounts: Record<StageKey, number> = {
+      raw: 0,
+      polish: 0,
+      rfd: 0,
+      reject: 0,
+      rto: 0,
+    };
 
     products.forEach((p) => {
       p.variants.forEach((v) => {
@@ -72,18 +191,83 @@ export default function Workspace() {
         polishTotal += inv.polish;
         rfdTotal += inv.rfd;
         rejectTotal += inv.reject;
+        rtoTotal += inv.rto;
+
+        if (inv.raw > 0) skuCounts.raw += 1;
+        if (inv.polish > 0) skuCounts.polish += 1;
+        if (inv.rfd > 0) skuCounts.rfd += 1;
+        if (inv.reject > 0) skuCounts.reject += 1;
+        if (inv.rto > 0) skuCounts.rto += 1;
       });
     });
 
     return {
       totalVariants,
       readySkus,
-      rawTotal,
-      polishTotal,
-      rfdTotal,
-      rejectTotal,
+      byStage: {
+        raw: rawTotal,
+        polish: polishTotal,
+        rfd: rfdTotal,
+        reject: rejectTotal,
+        rto: rtoTotal,
+      } as Record<StageKey, number>,
+      skuCounts,
     };
   }, [stockMap]);
+
+  function handleStageCardClick(stageKey: StageKey) {
+    if (activeStageDrill === stageKey) {
+      setActiveStageDrill(null);
+      return;
+    }
+    setActiveStageDrill(stageKey);
+    setDrillSearch("");
+    // Default to "In Stock Only" if there is stock in this stage; otherwise show all SKUs so it's immediately actionable
+    setDrillOnlyInStock(totals.byStage[stageKey] > 0);
+    setTimeout(() => {
+      drillPanelRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }, 60);
+  }
+
+  const drillItems = useMemo(() => {
+    if (!activeStageDrill) return [];
+    const q = drillSearch.trim().toLowerCase();
+
+    const rows: {
+      product: CatalogProduct;
+      variant: CatalogVariant;
+      inventory: VariantInventory;
+      stageQty: number;
+    }[] = [];
+
+    products.forEach((product) => {
+      product.variants.forEach((variant) => {
+        const inventory = resolveVariantStock(stockMap, variant);
+        const stageQty = inventory[activeStageDrill];
+
+        if (drillOnlyInStock && stageQty <= 0) return;
+
+        if (q) {
+          const hit =
+            product.title.toLowerCase().includes(q) ||
+            product.shortCode.toLowerCase().includes(q) ||
+            variant.scanCode.toLowerCase().includes(q) ||
+            variant.label.toLowerCase().includes(q) ||
+            variant.finish.toLowerCase().includes(q);
+          if (!hit) return;
+        }
+
+        rows.push({ product, variant, inventory, stageQty });
+      });
+    });
+
+    // Sort highest quantity in that stage first
+    rows.sort((a, b) => b.stageQty - a.stageQty);
+    return rows;
+  }, [activeStageDrill, drillSearch, drillOnlyInStock, stockMap]);
 
   const searchResults = useMemo((): SearchResult[] => {
     const query = search.trim().toLowerCase();
@@ -156,6 +340,7 @@ export default function Workspace() {
       "Polish After",
       "RFD After",
       "Reject After",
+      "RTO After",
     ];
     const rows = movements.map((m) => [
       m.timestamp,
@@ -172,6 +357,7 @@ export default function Workspace() {
       String(m.balanceAfter.polish),
       String(m.balanceAfter.rfd ?? 0),
       String(m.balanceAfter.reject ?? 0),
+      String(m.balanceAfter.rto ?? 0),
     ]);
     const csv = [headers, ...rows]
       .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
@@ -185,6 +371,10 @@ export default function Workspace() {
     a.click();
     URL.revokeObjectURL(url);
   }
+
+  const activeStageMeta = activeStageDrill
+    ? STAGE_CARDS.find((c) => c.key === activeStageDrill) || null
+    : null;
 
   return (
     <main className="workspace">
@@ -336,40 +526,203 @@ export default function Workspace() {
               <div>
                 <h2>Inventory Overview.</h2>
                 <p>
-                  Separate tracking for Raw, Polish, RFD (Ready for Dispatch),
-                  and Reject across every SKU variant.
+                  Tap any stage card below to inspect its live product list —
+                  counts update automatically as stock moves.
                 </p>
               </div>
-              <span className="date-label">MAZIA INVENTORY · V2.2</span>
+              <span className="live-sync-pill">
+                <i /> LIVE SYNC · {products.length} ITEMS / {totals.totalVariants}{" "}
+                SKUS
+              </span>
             </div>
 
-            <div className="overview-cards">
-              <div className="overview-card">
-                <span>RAW STOCK</span>
-                <strong>{totals.rawTotal}</strong>
-                <small>Workshop unfinished</small>
-              </div>
-
-              <div className="overview-card">
-                <span>POLISH STOCK</span>
-                <strong>{totals.polishTotal}</strong>
-                <small>In polishing &amp; finishing</small>
-              </div>
-
-              <div className="overview-card">
-                <span>RFD STOCK</span>
-                <strong>{totals.rfdTotal}</strong>
-                <small>Ready for dispatch</small>
-              </div>
-
-              <div className="overview-card">
-                <span>REJECT STOCK</span>
-                <strong>{totals.rejectTotal}</strong>
-                <small>
-                  {products.length} items · {totals.totalVariants} SKUs
-                </small>
-              </div>
+            {/* 5 CLICKABLE STAGE KPI BUTTONS: RAW / POLISH / RFD / REJECT / RTO */}
+            <div
+              className="overview-cards five-stage-cards"
+              role="group"
+              aria-label="Inventory stages"
+            >
+              {STAGE_CARDS.map((card) => {
+                const count = totals.byStage[card.key];
+                const skuCount = totals.skuCounts[card.key];
+                const isSelected = activeStageDrill === card.key;
+                return (
+                  <button
+                    key={card.key}
+                    type="button"
+                    className={`stage-kpi-btn kpi-${card.key} ${
+                      isSelected ? "active" : ""
+                    }`}
+                    onClick={() => handleStageCardClick(card.key)}
+                  >
+                    <div>
+                      <div className="kpi-card-top">
+                        <span>{card.title}</span>
+                        <i className={`kpi-dot dot-${card.key}`} />
+                      </div>
+                      <strong>{count}</strong>
+                      <small>
+                        {card.subtitle} · {skuCount} SKU
+                        {skuCount === 1 ? "" : "s"}
+                      </small>
+                    </div>
+                    <div className="kpi-card-cta">
+                      <span>{isSelected ? "VIEWING LIST" : "VIEW PRODUCTS"}</span>
+                      <span>{isSelected ? "↑" : "↓"}</span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
+
+            {/* LIVE DRILL-DOWN LIST FOR THE CLICKED STAGE */}
+            {activeStageDrill && activeStageMeta && (
+              <section
+                className="stage-drilldown-panel"
+                ref={drillPanelRef}
+                aria-label={`${activeStageMeta.title} products`}
+              >
+                <div className="drilldown-header">
+                  <div className="drilldown-title-block">
+                    <span className="panel-eyebrow">
+                      LIVE STAGE BREAKDOWN ·{" "}
+                      {totals.byStage[activeStageDrill]} TOTAL UNITS
+                    </span>
+                    <h2>
+                      {activeStageMeta.title} ({drillItems.length} SKU
+                      {drillItems.length === 1 ? "" : "s"})
+                    </h2>
+                    <p>
+                      {activeStageMeta.subtitle}. Updates live whenever stock is
+                      moved via Update Stock or QR scan.
+                    </p>
+                  </div>
+
+                  <div className="drilldown-controls">
+                    <input
+                      type="search"
+                      className="drilldown-search"
+                      placeholder="Filter SKU, product, finish..."
+                      value={drillSearch}
+                      onChange={(e) => setDrillSearch(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={`drilldown-filter-btn ${
+                        drillOnlyInStock ? "active" : ""
+                      }`}
+                      onClick={() => setDrillOnlyInStock((v) => !v)}
+                    >
+                      {drillOnlyInStock
+                        ? `In Stock Only (${totals.skuCounts[activeStageDrill]})`
+                        : `Showing All (${totals.totalVariants})`}
+                    </button>
+                    <button
+                      type="button"
+                      className="drilldown-close-btn"
+                      onClick={() => setActiveStageDrill(null)}
+                    >
+                      Close ×
+                    </button>
+                  </div>
+                </div>
+
+                {totals.byStage[activeStageDrill] === 0 && (
+                  <div className="drilldown-empty-note">
+                    Currently <strong>0 units</strong> in{" "}
+                    {activeStageMeta.title}. Showing all SKUs below — click{" "}
+                    <strong>Update Stock ↗</strong> on any SKU to add or move
+                    units and watch this list update live.
+                  </div>
+                )}
+
+                {drillItems.length === 0 ? (
+                  <div className="drilldown-empty-note">
+                    No matching SKUs found. Try clearing the search filter or
+                    toggling <strong>Showing All</strong>.
+                  </div>
+                ) : (
+                  <div className="drilldown-list">
+                    {drillItems.map(({ product, variant, inventory, stageQty }) => {
+                      const isUpdated = Boolean(recentlyUpdatedIds[variant.id]);
+                      return (
+                        <div
+                          className={`drilldown-item-row ${
+                            isUpdated ? "just-updated" : ""
+                          }`}
+                          key={variant.id}
+                        >
+                          <div className="drilldown-item-main">
+                            <div className="drilldown-thumb">
+                              {variant.image ? (
+                                <img
+                                  src={variant.image}
+                                  alt={variant.label}
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <span>—</span>
+                              )}
+                            </div>
+
+                            <div className="drilldown-meta">
+                              <strong>
+                                {product.title} — {variant.label}
+                              </strong>
+                              <span>
+                                SKU: <strong>{variant.scanCode}</strong> ·
+                                Finish: {variant.finish} · {product.material}
+                              </span>
+                              <small>
+                                <span className="stage-pill-group" style={{ marginTop: 4 }}>
+                                  <span className="stage-pill stage-raw">
+                                    Raw: {inventory.raw}
+                                  </span>
+                                  <span className="stage-pill stage-polish">
+                                    Polish: {inventory.polish}
+                                  </span>
+                                  <span className="stage-pill stage-rfd">
+                                    RFD: {inventory.rfd}
+                                  </span>
+                                  <span className="stage-pill stage-reject">
+                                    Reject: {inventory.reject}
+                                  </span>
+                                  <span className="stage-pill stage-rto">
+                                    RTO: {inventory.rto}
+                                  </span>
+                                </span>
+                              </small>
+                            </div>
+                          </div>
+
+                          <div className="drilldown-item-right">
+                            <div className="drilldown-focus-count">
+                              <strong>{stageQty}</strong>
+                              <span>
+                                {isUpdated
+                                  ? "UPDATED"
+                                  : activeStageDrill.toUpperCase()}
+                              </span>
+                            </div>
+
+                            <a
+                              className="open-landing-link"
+                              href={`/p/${encodeURIComponent(
+                                variant.scanCode
+                              )}?stage=${activeStageDrill}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Update Stock ↗
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
 
             <div className="workspace-panel">
               <div>
@@ -399,8 +752,8 @@ export default function Workspace() {
                 <span className="panel-eyebrow">LIVE STAGE INVENTORY</span>
                 <h2>All products.</h2>
                 <p>
-                  Tap any product to inspect per-SKU Raw, Polish, RFD, and
-                  Reject stock or open its mobile landing page.
+                  Tap any product to inspect per-SKU Raw, Polish, RFD, Reject,
+                  and RTO stock or open its mobile landing page.
                 </p>
               </div>
 
@@ -478,6 +831,9 @@ export default function Workspace() {
                             <span className="stage-pill stage-reject">
                               Reject: {inv.reject}
                             </span>
+                            <span className="stage-pill stage-rto">
+                              RTO: {inv.rto}
+                            </span>
                           </div>
 
                           <a
@@ -507,9 +863,10 @@ export default function Workspace() {
                         polish: acc.polish + inv.polish,
                         rfd: acc.rfd + inv.rfd,
                         reject: acc.reject + inv.reject,
+                        rto: acc.rto + inv.rto,
                       };
                     },
-                    { raw: 0, polish: 0, rfd: 0, reject: 0 }
+                    { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 }
                   );
 
                   return (
@@ -549,6 +906,7 @@ export default function Workspace() {
                           <span>
                             R:{pTotals.raw} · P:{pTotals.polish} · RFD:
                             {pTotals.rfd}
+                            {pTotals.rto > 0 ? ` · RTO:${pTotals.rto}` : ""}
                             {pTotals.reject > 0 ? ` · Rej:${pTotals.reject}` : ""}
                           </span>
                           <span>View →</span>
@@ -659,7 +1017,8 @@ export default function Workspace() {
                         <td style={{ whiteSpace: "nowrap" }}>
                           R:{mv.balanceAfter.raw} · P:{mv.balanceAfter.polish} ·
                           RFD:{mv.balanceAfter.rfd ?? 0} · Rej:
-                          {mv.balanceAfter.reject ?? 0}
+                          {mv.balanceAfter.reject ?? 0} · RTO:
+                          {mv.balanceAfter.rto ?? 0}
                         </td>
                       </tr>
                     ))}

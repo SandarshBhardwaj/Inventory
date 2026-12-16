@@ -50,13 +50,16 @@ export type CatalogProduct = {
   variants: CatalogVariant[];
 };
 
-export type StageKey = "raw" | "polish" | "rfd" | "reject";
+export type StageKey = "raw" | "polish" | "rfd" | "reject" | "rto";
+
+export const ALL_STAGES: StageKey[] = ["raw", "polish", "rfd", "reject", "rto"];
 
 export type VariantInventory = {
   raw: number;
   polish: number;
   rfd: number;
   reject: number;
+  rto: number;
   updatedAt?: string;
 };
 
@@ -356,6 +359,7 @@ export function normalizeVariantInventory(
     polish: Math.max(0, Number(raw?.polish) || 0),
     rfd: Math.max(0, Number(raw?.rfd) || 0),
     reject: Math.max(0, Number(raw?.reject) || 0),
+    rto: Math.max(0, Number(raw?.rto) || 0),
     updatedAt: raw?.updatedAt,
   };
 }
@@ -368,5 +372,6 @@ export function getDefaultVariantInventory(
     polish: 0,
     rfd: 0,
     reject: 0,
+    rto: 0,
   };
 }

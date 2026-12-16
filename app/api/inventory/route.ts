@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { promises as fs } from "fs";
 import path from "path";
 import {
+  ALL_STAGES,
   normalizeVariantInventory,
   type InventoryMovement,
   type StageKey,
@@ -25,6 +26,7 @@ const ALLOWED_TRANSITIONS: Record<StageKey, StageKey[]> = {
   polish: ["rfd", "raw", "reject"],
   rfd: ["polish", "reject"],
   reject: ["raw", "polish"],
+  rto: ["rfd", "polish", "reject"],
 };
 
 async function readStore(): Promise<{
@@ -143,8 +145,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const validStages: StageKey[] = ["raw", "polish", "rfd", "reject"];
-    if (!validStages.includes(body.stage)) {
+    if (!ALL_STAGES.includes(body.stage)) {
       return NextResponse.json({ error: "Invalid stage." }, { status: 400 });
     }
 
@@ -153,19 +154,17 @@ export async function POST(request: Request) {
     const next: VariantInventory = { ...current };
 
     if (body.action === "in") {
-      // Only Raw (new workshop receipt) or RFD (RTO / showroom return) can receive Inventory In
-      if (body.stage !== "raw" && body.stage !== "rfd") {
+      if (body.stage !== "raw" && body.stage !== "rfd" && body.stage !== "rto") {
         return NextResponse.json(
           {
             error:
-              "Direct Inventory In is only allowed for Raw (workshop receipt) or RFD (returns/restock).",
+              "Direct Inventory In is only allowed for Raw, RFD, or RTO returns.",
           },
           { status: 400 }
         );
       }
       next[body.stage] = current[body.stage] + qty;
     } else if (body.action === "out") {
-      // Dispatch / Showroom / Inventory Out ONLY allowed from RFD (or scrap from Reject)
       if (body.stage !== "rfd" && body.stage !== "reject") {
         return NextResponse.json(
           {

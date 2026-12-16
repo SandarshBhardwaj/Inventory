@@ -11,13 +11,24 @@ import {
   normalizeVariantInventory,
 } from "./catalog";
 
-const STOCK_CACHE_KEY = "mazia-inventory-stages-v3";
-const MOVEMENTS_CACHE_KEY = "mazia-inventory-movements-v3";
+export const STOCK_CACHE_KEY = "mazia-inventory-stages-v4";
+export const MOVEMENTS_CACHE_KEY = "mazia-inventory-movements-v4";
+export const INVENTORY_CHANNEL_NAME = "mazia-inventory-live-sync";
 
 export type InventorySnapshot = {
   stock: Record<string, VariantInventory>;
   movements: InventoryMovement[];
   mode: "google-sheets" | "local-json" | "memory" | "local-cache";
+};
+
+export type LiveSyncMessage = {
+  type: "INVENTORY_UPDATED";
+  variantId: string;
+  balance: VariantInventory;
+  movement: InventoryMovement;
+  stock: Record<string, VariantInventory>;
+  movements: InventoryMovement[];
+  timestamp: number;
 };
 
 function normalizeStockMap(
@@ -31,7 +42,7 @@ function normalizeStockMap(
   return out;
 }
 
-function readLocalCache(): InventorySnapshot {
+export function readLocalInventoryCache(): InventorySnapshot {
   try {
     const stock = normalizeStockMap(
       JSON.parse(localStorage.getItem(STOCK_CACHE_KEY) || "{}")
@@ -60,8 +71,21 @@ function writeLocalCache(
   }
 }
 
+function broadcastInventoryUpdate(msg: LiveSyncMessage) {
+  if (typeof window === "undefined") return;
+  try {
+    if ("BroadcastChannel" in window) {
+      const ch = new BroadcastChannel(INVENTORY_CHANNEL_NAME);
+      ch.postMessage(msg);
+      ch.close();
+    }
+  } catch {
+    // Fallback handled via localStorage storage event
+  }
+}
+
 export async function fetchInventorySnapshot(): Promise<InventorySnapshot> {
-  const cached = readLocalCache();
+  const cached = readLocalInventoryCache();
   try {
     const res = await fetch("/api/inventory", { cache: "no-store" });
     if (!res.ok) return cached;
@@ -130,13 +154,23 @@ export async function submitInventoryChange(params: {
     }
 
     const normalizedBalance = normalizeVariantInventory(data.balance);
-    const cached = readLocalCache();
+    const cached = readLocalInventoryCache();
     const updatedStock = {
       ...cached.stock,
       [params.variant.id]: normalizedBalance,
     };
     const updatedMovements = [data.movement, ...cached.movements].slice(0, 200);
     writeLocalCache(updatedStock, updatedMovements);
+
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      variantId: params.variant.id,
+      balance: normalizedBalance,
+      movement: data.movement,
+      stock: updatedStock,
+      movements: updatedMovements,
+      timestamp: Date.now(),
+    });
 
     return {
       ok: true,
