@@ -36,7 +36,7 @@
   padding: 8px 12px !important;
   border-radius: 999px;
   border: 1px solid #dfddd3;
-  background: #fffefa;
+  background: rgba(255, 255, 255, 0.84);
   font-size: 10px !important;
   font-weight: 700;
   letter-spacing: .09em;
@@ -52,7 +52,7 @@
 .barcode-stats > div {
   padding: 14px 14px !important;
   border-radius: 14px;
-  background: #fffefa;
+  background: rgba(255, 255, 255, 0.84);
   border: 1px solid #e6e4db;
 }
 .barcode-stats span {
@@ -73,7 +73,7 @@
   margin-bottom: 14px;
   border-radius: 16px;
   border: 1px solid #e5e3da;
-  background: #fffefa;
+  background: rgba(255, 255, 255, 0.84);
 }
 .studio-config-field {
   display: flex;
@@ -96,7 +96,7 @@
   border: 1px solid #dcdad0;
   background: #fff;
   font-size: 13px;
-  color: #292b24;
+  color: #111111;
 }
 .studio-segmented {
   display: grid;
@@ -120,7 +120,7 @@
 }
 .studio-segmented button.active {
   background: #fff;
-  color: #292b24;
+  color: #111111;
   box-shadow: 0 1px 4px rgba(0, 0, 0, .08);
 }
 
@@ -135,7 +135,7 @@
   width: 100% !important;
   height: 44px;
   border-radius: 12px;
-  background: #fffefa;
+  background: rgba(255, 255, 255, 0.84);
 }
 .studio-toolbar-v2 .barcode-filter input {
   font-size: 13px !important;
@@ -154,7 +154,7 @@
   height: 38px;
   border-radius: 10px;
   border: 1px solid #dfddd4;
-  background: #fffefa;
+  background: rgba(255, 255, 255, 0.84);
   font-size: 12px;
   font-weight: 500;
   color: #34362e;
@@ -173,7 +173,7 @@
 }
 .studio-btn-outline {
   border: 1px solid #dcdad0;
-  background: #fffefa;
+  background: rgba(255, 255, 255, 0.84);
   color: #34362e;
 }
 .studio-btn-outline:disabled {
@@ -182,7 +182,7 @@
 }
 .studio-btn-solid {
   border: 0;
-  background: #4e583e;
+  background: #111111;
   color: #fff;
 }
 
@@ -263,8 +263,8 @@
   gap: 16px;
   padding: 12px 16px;
   border-radius: 16px;
-  background: rgba(41, 44, 36, 0.96);
-  color: #fffefa;
+  background: rgba(17, 17, 17, 0.92);
+  color: rgba(255, 255, 255, 0.84);
   box-shadow: 0 12px 32px rgba(25, 28, 20, 0.24);
   backdrop-filter: blur(12px);
 }
@@ -299,8 +299,8 @@
   padding: 0 16px;
   border-radius: 10px;
   border: 0;
-  background: #c7d1a8;
-  color: #1f2419;
+  background: #ffffff;
+  color: #111111;
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
@@ -312,7 +312,7 @@
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: #f5f4ef;
+  background: rgba(246, 245, 243, 0.94); backdrop-filter: blur(28px) saturate(180%);
   display: flex;
   flex-direction: column;
 }
@@ -337,7 +337,7 @@
   margin: 3px 0 0;
   font-size: clamp(19px, 3vw, 26px);
   font-weight: 600;
-  color: #292c24;
+  color: #111111;
 }
 .label-preview-controls {
   display: flex;
@@ -360,7 +360,7 @@
   padding: 0 18px;
   border-radius: 10px;
   border: 0;
-  background: #4e583e;
+  background: #111111;
   color: #fff;
   font-size: 12.5px;
   font-weight: 600;

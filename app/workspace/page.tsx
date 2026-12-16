@@ -80,6 +80,9 @@ export default function Workspace() {
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
     null
   );
+  const [pmPreviewVariantId, setPmPreviewVariantId] = useState<string | null>(
+    null
+  );
 
   // Runtime catalog extensions (added products & added/edited SKUs)
   const [customProducts, setCustomProducts] = useState<CustomProductInput[]>([]);
@@ -146,6 +149,22 @@ export default function Workspace() {
   const [studioOpenPreview, setStudioOpenPreview] = useState(false);
 
   const drillPanelRef = useRef<HTMLDivElement>(null);
+
+  // Close Product Management modal with Escape key
+  useEffect(() => {
+    if (!selectedProductHandle) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setSelectedProductHandle(null);
+        setSelectedVariantId(null);
+        setPmPreviewVariantId(null);
+        setEditingVariantId(null);
+        setSkuEditFeedback(null);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedProductHandle]);
 
   // Auth gate
   useEffect(() => {
@@ -1180,275 +1199,357 @@ export default function Workspace() {
               />
             </div>
 
-            {/* PRODUCT DETAIL FULLSCREEN VIEW (WITH ADD / EDIT SKU + CREATE QR) */}
-            {selectedProduct && (
-              <div className="product-detail">
-                <div className="detail-heading">
-                  <div>
-                    <span className="panel-eyebrow">
-                      {selectedProduct.shortCode} ·{" "}
-                      {selectedProduct.material.toUpperCase()}
-                      {selectedProduct.isCustom ? " · CUSTOM PRODUCT" : ""}
-                    </span>
-                    <h2>{selectedProduct.title}</h2>
-                    <p>Default Finish: {selectedProduct.finish}</p>
-                  </div>
+            {/* ELEVATED iOS 26 LIQUID GLASS PRODUCT MANAGEMENT STUDIO MODAL */}
+            {selectedProduct && (() => {
+              const showcaseVariant =
+                selectedProduct.variants.find(
+                  (v) => v.id === (pmPreviewVariantId || selectedVariantId)
+                ) || selectedProduct.variants[0];
 
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="primary-action"
-                      onClick={() =>
-                        openCreateQrForVariants(
-                          selectedProduct.variants.map((v) => v.id)
-                        )
-                      }
-                    >
-                      Create QR ({selectedProduct.variants.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="detail-close"
-                      onClick={() => {
-                        setSelectedProductHandle(null);
-                        setSelectedVariantId(null);
-                        setEditingVariantId(null);
-                        setSkuEditFeedback(null);
-                      }}
-                    >
-                      Close ×
-                    </button>
-                  </div>
-                </div>
+              const productTotals = selectedProduct.variants.reduce(
+                (acc, v) => {
+                  const inv = resolveVariantStock(stockMap, v);
+                  return {
+                    raw: acc.raw + inv.raw,
+                    polish: acc.polish + inv.polish,
+                    rfd: acc.rfd + inv.rfd,
+                    reject: acc.reject + inv.reject,
+                    rto: acc.rto + inv.rto,
+                  };
+                },
+                { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 }
+              );
 
-                {skuEditFeedback && (
-                  <p
-                    className={`po-banner ${skuEditFeedback.type}`}
-                    style={{ marginBottom: 14 }}
-                    role="status"
-                  >
-                    {skuEditFeedback.text}
-                  </p>
-                )}
+              function closeProductStudio() {
+                setSelectedProductHandle(null);
+                setSelectedVariantId(null);
+                setPmPreviewVariantId(null);
+                setEditingVariantId(null);
+                setSkuEditFeedback(null);
+              }
 
-                <div className="variant-list">
-                  {selectedProduct.variants.map((variant) => {
-                    const inv = resolveVariantStock(stockMap, variant);
-                    const isEditing = editingVariantId === variant.id;
+              return (
+                <div
+                  className="pm-modal-backdrop"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={selectedProduct.title}
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) closeProductStudio();
+                  }}
+                >
+                  <div className="pm-studio-sheet">
+                    {/* STICKY GLASS TOPBAR */}
+                    <div className="pm-studio-topbar">
+                      <div className="pm-topbar-brand">
+                        <span className="pm-wordmark-badge">MÂZIA</span>
+                        <span className="pm-meta-chip">
+                          {selectedProduct.shortCode}
+                        </span>
+                        <span className="pm-meta-chip wood">
+                          {selectedProduct.material}
+                        </span>
+                        {selectedProduct.isCustom && (
+                          <span className="pm-meta-chip">CUSTOM</span>
+                        )}
+                      </div>
 
-                    return (
-                      <div
-                        className={`variant-row ${
-                          selectedVariantId === variant.id
-                            ? "variant-row-highlight"
-                            : ""
-                        }`}
-                        key={variant.id}
-                        style={{
-                          flexDirection: "column",
-                          alignItems: "stretch",
-                          gap: 12,
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 12,
-                            flexWrap: "wrap",
-                          }}
+                      <div className="pm-topbar-actions">
+                        <button
+                          type="button"
+                          className="primary-action"
+                          onClick={() =>
+                            openCreateQrForVariants(
+                              selectedProduct.variants.map((v) => v.id)
+                            )
+                          }
                         >
-                          <div className="variant-row-top">
-                            <div className="variant-image">
-                              {variant.image ? (
-                                <img
-                                  src={variant.image}
-                                  alt={variant.label}
-                                  loading="lazy"
-                                />
-                              ) : (
-                                <span>—</span>
-                              )}
-                            </div>
+                          Create All QRs ({selectedProduct.variants.length})
+                        </button>
+                        <button
+                          type="button"
+                          className="pm-close-circle"
+                          onClick={closeProductStudio}
+                          aria-label="Close product studio"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
 
-                            <div className="variant-info">
-                              <div
-                                style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 8,
-                                  flexWrap: "wrap",
-                                }}
-                              >
-                                <strong>{variant.label}</strong>
-                                <span
-                                  className={`sku-status ${
-                                    variant.hasRealSku ? "ready" : "missing"
-                                  }`}
-                                >
-                                  {variant.hasRealSku
-                                    ? `SKU: ${variant.cleanSku}`
-                                    : `NO SKU · Tag ${variant.scanCode}`}
-                                </span>
-                              </div>
-                              <span>Finish: {variant.finish}</span>
-                            </div>
+                    {/* 2-COLUMN EDITORIAL SPLIT BODY */}
+                    <div className="pm-studio-body">
+                      {/* LEFT: GALLERY PEDESTAL & PRODUCT SUMMARY */}
+                      <aside className="pm-showcase-card">
+                        <div className="pm-pedestal-frame">
+                          {showcaseVariant?.image || selectedProduct.image ? (
+                            <img
+                              src={
+                                showcaseVariant?.image ||
+                                selectedProduct.image ||
+                                ""
+                              }
+                              alt={selectedProduct.title}
+                            />
+                          ) : (
+                            <div className="pm-pedestal-placeholder">MÂZIA</div>
+                          )}
+                        </div>
+
+                        <span className="panel-eyebrow">PRODUCT IDENTITY</span>
+                        <h2 className="pm-showcase-title">
+                          {selectedProduct.title}
+                        </h2>
+
+                        <div className="pm-spec-grid">
+                          <div className="pm-spec-tile">
+                            <span>DEFAULT FINISH</span>
+                            <strong>{selectedProduct.finish}</strong>
                           </div>
-
-                          <div className="variant-row-bottom">
-                            <div className="stage-pill-group">
-                              <span className="stage-pill stage-raw">
-                                Raw: {inv.raw}
-                              </span>
-                              <span className="stage-pill stage-polish">
-                                Polish: {inv.polish}
-                              </span>
-                              <span className="stage-pill stage-rfd">
-                                RFD: {inv.rfd}
-                              </span>
-                              <span className="stage-pill stage-reject">
-                                Reject: {inv.reject}
-                              </span>
-                              <span className="stage-pill stage-rto">
-                                RTO: {inv.rto}
-                              </span>
-                            </div>
-
-                            <div
-                              style={{
-                                display: "flex",
-                                gap: 7,
-                                flexWrap: "wrap",
-                              }}
-                            >
-                              <button
-                                type="button"
-                                className="secondary-action"
-                                style={{ height: 36, padding: "0 12px" }}
-                                onClick={() =>
-                                  isEditing
-                                    ? setEditingVariantId(null)
-                                    : startEditingVariant(variant)
-                                }
-                              >
-                                {isEditing
-                                  ? "Cancel"
-                                  : variant.hasRealSku
-                                    ? "Edit SKU"
-                                    : "+ Add SKU"}
-                              </button>
-
-                              <button
-                                type="button"
-                                className="secondary-action"
-                                style={{
-                                  height: 36,
-                                  padding: "0 12px",
-                                  borderColor: "#758062",
-                                  color: "#3f4930",
-                                  fontWeight: 600,
-                                }}
-                                onClick={() =>
-                                  openCreateQrForVariants([variant.id])
-                                }
-                              >
-                                Create QR
-                              </button>
-
-                              <a
-                                className="open-landing-link"
-                                href={`/p/${encodeURIComponent(
-                                  variant.scanCode
-                                )}`}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                Update Stock
-                              </a>
-                            </div>
+                          <div className="pm-spec-tile">
+                            <span>MATERIAL</span>
+                            <strong>{selectedProduct.material}</strong>
                           </div>
                         </div>
 
-                        {/* INLINE ADD / EDIT SKU FORM */}
-                        {isEditing && (
-                          <div className="inline-sku-editor">
-                            <div className="po-row-3">
-                              <div className="po-field">
-                                <label>SKU CODE</label>
-                                <input
-                                  type="text"
-                                  placeholder="e.g. MZ-DC-01"
-                                  value={editSkuValue}
-                                  onChange={(e) =>
-                                    setEditSkuValue(e.target.value)
-                                  }
-                                />
-                              </div>
+                        <div className="pm-total-strip">
+                          <span>TOTAL ACROSS VARIANTS</span>
+                          <strong>
+                            R:{productTotals.raw} · P:{productTotals.polish} ·
+                            RFD:{productTotals.rfd}
+                          </strong>
+                        </div>
+                      </aside>
 
-                              <div className="po-field">
-                                <label>VARIANT LABEL</label>
-                                <input
-                                  type="text"
-                                  placeholder="e.g. Drum Shade / Natural"
-                                  value={editLabelValue}
-                                  onChange={(e) =>
-                                    setEditLabelValue(e.target.value)
-                                  }
-                                />
-                              </div>
-
-                              <div className="po-field">
-                                <label>FINISH</label>
-                                <input
-                                  type="text"
-                                  placeholder="e.g. Natural / Matte Black"
-                                  value={editFinishValue}
-                                  onChange={(e) =>
-                                    setEditFinishValue(e.target.value)
-                                  }
-                                />
-                              </div>
-                            </div>
-
-                            <div
-                              style={{
-                                display: "flex",
-                                justifyContent: "flex-end",
-                                gap: 8,
-                                marginTop: 10,
-                                flexWrap: "wrap",
-                              }}
-                            >
-                              <button
-                                type="button"
-                                className="secondary-action"
-                                disabled={skuEditSaving}
-                                onClick={() =>
-                                  handleSaveVariantSku(variant, false)
-                                }
-                              >
-                                {skuEditSaving ? "Saving..." : "Save SKU"}
-                              </button>
-                              <button
-                                type="button"
-                                className="primary-action"
-                                disabled={skuEditSaving}
-                                onClick={() =>
-                                  handleSaveVariantSku(variant, true)
-                                }
-                              >
-                                Save &amp; Create QR
-                              </button>
-                            </div>
+                      {/* RIGHT: VARIANT & SKU MANAGEMENT CARDS */}
+                      <div className="pm-variants-col">
+                        <div className="pm-variants-header">
+                          <div>
+                            <span className="panel-eyebrow">
+                              SKU &amp; STAGE INVENTORY
+                            </span>
+                            <h3>
+                              Variants ({selectedProduct.variants.length})
+                            </h3>
                           </div>
+                        </div>
+
+                        {skuEditFeedback && (
+                          <p
+                            className={`po-banner ${skuEditFeedback.type}`}
+                            style={{ marginTop: 0 }}
+                            role="status"
+                          >
+                            {skuEditFeedback.text}
+                          </p>
                         )}
+
+                        {selectedProduct.variants.map((variant) => {
+                          const inv = resolveVariantStock(stockMap, variant);
+                          const isEditing = editingVariantId === variant.id;
+                          const isHighlighted =
+                            selectedVariantId === variant.id ||
+                            pmPreviewVariantId === variant.id;
+
+                          return (
+                            <div
+                              key={variant.id}
+                              className={`pm-variant-glass-card ${
+                                isHighlighted ? "is-highlighted" : ""
+                              }`}
+                              onClick={() => setPmPreviewVariantId(variant.id)}
+                            >
+                              <div className="pm-variant-top">
+                                <div className="pm-variant-thumb">
+                                  {variant.image ? (
+                                    <img
+                                      src={variant.image}
+                                      alt={variant.label}
+                                      loading="lazy"
+                                    />
+                                  ) : (
+                                    <span>—</span>
+                                  )}
+                                </div>
+
+                                <div className="pm-variant-title-block">
+                                  <div className="pm-variant-title-row">
+                                    <strong>{variant.label}</strong>
+                                    <span
+                                      className={`sku-status ${
+                                        variant.hasRealSku ? "ready" : "missing"
+                                      }`}
+                                    >
+                                      {variant.hasRealSku
+                                        ? `SKU: ${variant.cleanSku}`
+                                        : `NO SKU · Tag ${variant.scanCode}`}
+                                    </span>
+                                  </div>
+                                  <span className="pm-variant-sub">
+                                    Finish: {variant.finish}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* 5-TILE STAGE BREAKDOWN MATRIX */}
+                              <div className="pm-stage-matrix">
+                                <div className="pm-stage-cell">
+                                  <span>RAW</span>
+                                  <strong>{inv.raw}</strong>
+                                </div>
+                                <div className="pm-stage-cell">
+                                  <span>POLISH</span>
+                                  <strong>{inv.polish}</strong>
+                                </div>
+                                <div className="pm-stage-cell cell-rfd">
+                                  <span>RFD</span>
+                                  <strong>{inv.rfd}</strong>
+                                </div>
+                                <div className="pm-stage-cell cell-reject">
+                                  <span>REJECT</span>
+                                  <strong>{inv.reject}</strong>
+                                </div>
+                                <div className="pm-stage-cell cell-rto">
+                                  <span>RTO</span>
+                                  <strong>{inv.rto}</strong>
+                                </div>
+                              </div>
+
+                              {/* ACTION BAR */}
+                              <div
+                                className="pm-variant-actions"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  className="secondary-action"
+                                  style={{ height: 36, padding: "0 14px" }}
+                                  onClick={() =>
+                                    isEditing
+                                      ? setEditingVariantId(null)
+                                      : startEditingVariant(variant)
+                                  }
+                                >
+                                  {isEditing
+                                    ? "Cancel"
+                                    : variant.hasRealSku
+                                      ? "Edit SKU"
+                                      : "+ Add SKU"}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="secondary-action"
+                                  style={{
+                                    height: 36,
+                                    padding: "0 14px",
+                                    borderColor: "rgba(139, 94, 52, 0.35)",
+                                    color: "#784c24",
+                                  }}
+                                  onClick={() =>
+                                    openCreateQrForVariants([variant.id])
+                                  }
+                                >
+                                  Create QR
+                                </button>
+
+                                <a
+                                  className="open-landing-link"
+                                  href={`/p/${encodeURIComponent(
+                                    variant.scanCode
+                                  )}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Update Stock
+                                </a>
+                              </div>
+
+                              {/* INLINE ADD / EDIT SKU FORM */}
+                              {isEditing && (
+                                <div
+                                  className="inline-sku-editor"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <div className="po-row-3">
+                                    <div className="po-field">
+                                      <label>SKU CODE</label>
+                                      <input
+                                        type="text"
+                                        placeholder="e.g. MZ-DC-01"
+                                        value={editSkuValue}
+                                        onChange={(e) =>
+                                          setEditSkuValue(e.target.value)
+                                        }
+                                      />
+                                    </div>
+
+                                    <div className="po-field">
+                                      <label>VARIANT LABEL</label>
+                                      <input
+                                        type="text"
+                                        placeholder="e.g. Drum Shade / Natural"
+                                        value={editLabelValue}
+                                        onChange={(e) =>
+                                          setEditLabelValue(e.target.value)
+                                        }
+                                      />
+                                    </div>
+
+                                    <div className="po-field">
+                                      <label>FINISH</label>
+                                      <input
+                                        type="text"
+                                        placeholder="e.g. Natural / Matte Black"
+                                        value={editFinishValue}
+                                        onChange={(e) =>
+                                          setEditFinishValue(e.target.value)
+                                        }
+                                      />
+                                    </div>
+                                  </div>
+
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      justifyContent: "flex-end",
+                                      gap: 8,
+                                      marginTop: 12,
+                                      flexWrap: "wrap",
+                                    }}
+                                  >
+                                    <button
+                                      type="button"
+                                      className="secondary-action"
+                                      disabled={skuEditSaving}
+                                      onClick={() =>
+                                        handleSaveVariantSku(variant, false)
+                                      }
+                                    >
+                                      {skuEditSaving ? "Saving..." : "Save SKU"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="primary-action"
+                                      disabled={skuEditSaving}
+                                      onClick={() =>
+                                        handleSaveVariantSku(variant, true)
+                                      }
+                                    >
+                                      Save &amp; Create QR
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* PRODUCT GRID */}
             {!selectedProduct && (

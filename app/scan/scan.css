@@ -1,7 +1,7 @@
 .mazia-scan-page {
   min-height: 100svh;
-  background: #f5f4ef;
-  color: #292b25;
+  background: #f6f5f3;
+  color: #111111;
   font-family: inherit;
 }
 .scan-topbar {
@@ -13,13 +13,13 @@
   border-bottom: 1px solid rgba(41, 43, 37, .09);
 }
 .scan-wordmark {
-  color: #292b25;
+  color: #111111;
   text-decoration: none;
   font-size: 19px;
   font-weight: 650;
   letter-spacing: .08em;
 }
-.scan-wordmark span { color: #788064; }
+.scan-wordmark span { color: #8b5e34; }
 .scan-topbar-label, .scan-eyebrow {
   color: #85877b;
   font-size: 10px;
@@ -109,8 +109,8 @@
 }
 .scan-button:active { transform: scale(.98); }
 .scan-button:disabled { opacity: .45; cursor: not-allowed; }
-.scan-button.primary { background: #30342b; color: #fff; }
-.scan-button.primary:hover { background: #444a3b; }
+.scan-button.primary { background: #111111; color: #fff; }
+.scan-button.primary:hover { background: #292929; }
 .scan-button.secondary { background: #efefe9; color: #34372f; }
 .scan-error { margin: 0; padding: 0 19px 15px; color: #a33e36; font-size: 12px; }
 .scan-divider {
@@ -124,7 +124,7 @@
 .scan-entry-row input {
   min-width: 0; flex: 1; height: 46px; padding: 0 14px;
   border: 1px solid #deded5; border-radius: 10px;
-  background: #fff; color: #292b25; font: inherit; font-size: 13px;
+  background: #fff; color: #111111; font: inherit; font-size: 13px;
   outline: none;
 }
 .scan-entry-row input:focus { border-color: #929982; box-shadow: 0 0 0 3px rgba(120,128,100,.12); }

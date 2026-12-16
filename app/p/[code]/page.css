@@ -3,21 +3,21 @@
 * { box-sizing: border-box; }
 
 .portal-page {
-  --paper: #f3f1e9;
-  --surface: rgba(255, 254, 250, .88);
-  --surface-solid: #fffefa;
-  --ink: #292b24;
+  --paper: #f6f5f3;
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-solid: #ffffff;
+  --ink: #111111;
   --muted: #7f7e70;
   --line: rgba(92, 91, 75, .13);
-  --olive: #596247;
-  --olive-dark: #414a34;
-  --olive-soft: #e9eadf;
+  --olive: #111111;
+  --olive-dark: #292929;
+  --olive-soft: rgba(139, 94, 52, 0.11);
   min-height: 100vh;
   padding: 0 20px;
   color: var(--ink);
   background:
-    radial-gradient(ellipse at 12% 0%, rgba(220, 216, 196, .48), transparent 38rem),
-    radial-gradient(ellipse at 95% 35%, rgba(220, 224, 207, .34), transparent 34rem),
+    radial-gradient(ellipse at 12% 0%, rgba(255, 255, 255, 0.92), transparent 38rem),
+    radial-gradient(ellipse at 95% 35%, rgba(232, 224, 213, 0.52), transparent 34rem),
     var(--paper);
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -278,8 +278,8 @@
 }
 .portal-variant:hover { border-color: rgba(89,98,71,.42); transform: translateY(-1px); }
 .portal-variant.selected {
-  border-color: #596247;
-  background: rgba(233,234,223,.85);
+  border-color: #111111;
+  background: rgba(17, 17, 17, 0.05);
   box-shadow: inset 0 0 0 1px rgba(89,98,71,.2);
 }
 .portal-variant img, .variant-swatch {
@@ -340,7 +340,7 @@
 }
 .stage-card:hover { transform: translateY(-1px); border-color: rgba(89,98,71,.4); }
 .stage-card.active {
-  border-color: #596247;
+  border-color: #111111;
   background: linear-gradient(135deg, rgba(232,234,221,.96), rgba(244,244,236,.92));
   box-shadow: 0 8px 20px rgba(67,77,51,.09);
 }
@@ -669,7 +669,7 @@
   padding: 14px 18px;
   border: 0;
   border-radius: 14px;
-  background: linear-gradient(135deg, #626c4e, #49533a);
+  background: #111111;
   color: white;
   font-size: 12px;
   font-weight: 650;
