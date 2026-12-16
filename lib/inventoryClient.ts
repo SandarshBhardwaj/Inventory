@@ -3,6 +3,9 @@
 import type {
   CatalogVariant,
   InventoryMovement,
+  POCategory,
+  POOrderType,
+  PurchaseOrder,
   StageKey,
   VariantInventory,
 } from "./catalog";
@@ -13,21 +16,24 @@ import {
 
 export const STOCK_CACHE_KEY = "mazia-inventory-stages-v4";
 export const MOVEMENTS_CACHE_KEY = "mazia-inventory-movements-v4";
+export const PO_CACHE_KEY = "mazia-inventory-pos-v4";
 export const INVENTORY_CHANNEL_NAME = "mazia-inventory-live-sync";
 
 export type InventorySnapshot = {
   stock: Record<string, VariantInventory>;
   movements: InventoryMovement[];
+  purchaseOrders: PurchaseOrder[];
   mode: "google-sheets" | "local-json" | "memory" | "local-cache";
 };
 
 export type LiveSyncMessage = {
   type: "INVENTORY_UPDATED";
-  variantId: string;
-  balance: VariantInventory;
-  movement: InventoryMovement;
+  variantId?: string;
+  balance?: VariantInventory;
+  movement?: InventoryMovement;
   stock: Record<string, VariantInventory>;
   movements: InventoryMovement[];
+  purchaseOrders: PurchaseOrder[];
   timestamp: number;
 };
 
@@ -50,21 +56,34 @@ export function readLocalInventoryCache(): InventorySnapshot {
     const movements = JSON.parse(
       localStorage.getItem(MOVEMENTS_CACHE_KEY) || "[]"
     );
-    return { stock, movements, mode: "local-cache" };
+    const purchaseOrders = JSON.parse(
+      localStorage.getItem(PO_CACHE_KEY) || "[]"
+    );
+    return { stock, movements, purchaseOrders, mode: "local-cache" };
   } catch {
-    return { stock: {}, movements: [], mode: "local-cache" };
+    return {
+      stock: {},
+      movements: [],
+      purchaseOrders: [],
+      mode: "local-cache",
+    };
   }
 }
 
 function writeLocalCache(
   stock: Record<string, VariantInventory>,
-  movements: InventoryMovement[]
+  movements: InventoryMovement[],
+  purchaseOrders: PurchaseOrder[]
 ) {
   try {
     localStorage.setItem(STOCK_CACHE_KEY, JSON.stringify(stock));
     localStorage.setItem(
       MOVEMENTS_CACHE_KEY,
       JSON.stringify(movements.slice(0, 200))
+    );
+    localStorage.setItem(
+      PO_CACHE_KEY,
+      JSON.stringify(purchaseOrders.slice(0, 300))
     );
   } catch {
     // Ignore storage quota issues
@@ -96,8 +115,17 @@ export async function fetchInventorySnapshot(): Promise<InventorySnapshot> {
       Array.isArray(data.movements) && data.movements.length > 0
         ? data.movements
         : cached.movements;
-    writeLocalCache(mergedStock, movements);
-    return { stock: mergedStock, movements, mode: data.mode || "local-json" };
+    const purchaseOrders =
+      Array.isArray(data.purchaseOrders) && data.purchaseOrders.length > 0
+        ? data.purchaseOrders
+        : cached.purchaseOrders;
+    writeLocalCache(mergedStock, movements, purchaseOrders);
+    return {
+      stock: mergedStock,
+      movements,
+      purchaseOrders,
+      mode: data.mode || "local-json",
+    };
   } catch {
     return cached;
   }
@@ -160,7 +188,7 @@ export async function submitInventoryChange(params: {
       [params.variant.id]: normalizedBalance,
     };
     const updatedMovements = [data.movement, ...cached.movements].slice(0, 200);
-    writeLocalCache(updatedStock, updatedMovements);
+    writeLocalCache(updatedStock, updatedMovements, cached.purchaseOrders);
 
     broadcastInventoryUpdate({
       type: "INVENTORY_UPDATED",
@@ -169,6 +197,7 @@ export async function submitInventoryChange(params: {
       movement: data.movement,
       stock: updatedStock,
       movements: updatedMovements,
+      purchaseOrders: cached.purchaseOrders,
       timestamp: Date.now(),
     });
 
@@ -183,5 +212,167 @@ export async function submitInventoryChange(params: {
       ok: false,
       error: "Network error — could not reach inventory server.",
     };
+  }
+}
+
+export async function createPurchaseOrders(params: {
+  poNumber?: string;
+  sellerName: string;
+  orderType: POOrderType;
+  orderDate: string;
+  initialStatus: "Incoming (Pending)" | "Received" | "Partial Fulfilled";
+  receivedDate?: string;
+  note?: string;
+  items: {
+    category: POCategory;
+    productHandle: string;
+    itemName: string;
+    variantId: string;
+    variantLabel: string;
+    sku: string;
+    orderedQty: number;
+    receivedQty: number;
+  }[];
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  stock?: Record<string, VariantInventory>;
+  movements?: InventoryMovement[];
+  purchaseOrders?: PurchaseOrder[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "create_po", ...params }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Could not create PO." };
+    }
+
+    const cached = readLocalInventoryCache();
+    const nextStock = data.stock
+      ? normalizeStockMap(data.stock)
+      : cached.stock;
+    const nextMovements = Array.isArray(data.movements)
+      ? data.movements
+      : cached.movements;
+    const nextPOs = [
+      ...(data.purchaseOrders || []),
+      ...cached.purchaseOrders,
+    ].slice(0, 300);
+
+    writeLocalCache(nextStock, nextMovements, nextPOs);
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      variantId: params.items[0]?.variantId,
+      stock: nextStock,
+      movements: nextMovements,
+      purchaseOrders: nextPOs,
+      timestamp: Date.now(),
+    });
+
+    return {
+      ok: true,
+      stock: nextStock,
+      movements: nextMovements,
+      purchaseOrders: nextPOs,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: "Network error — could not create PO.",
+    };
+  }
+}
+
+export async function receivePurchaseOrder(params: {
+  poId: string;
+  receiveQty?: number;
+  receivedDate?: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  stock?: Record<string, VariantInventory>;
+  movements?: InventoryMovement[];
+  purchaseOrders?: PurchaseOrder[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "receive_po", ...params }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Could not mark PO received." };
+    }
+
+    const cached = readLocalInventoryCache();
+    const nextStock = data.stock
+      ? normalizeStockMap(data.stock)
+      : cached.stock;
+    const nextMovements = Array.isArray(data.movements)
+      ? data.movements
+      : cached.movements;
+    const nextPOs = Array.isArray(data.purchaseOrders)
+      ? data.purchaseOrders
+      : cached.purchaseOrders;
+
+    writeLocalCache(nextStock, nextMovements, nextPOs);
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      variantId: data.variantId,
+      balance: data.balance,
+      movement: data.movement,
+      stock: nextStock,
+      movements: nextMovements,
+      purchaseOrders: nextPOs,
+      timestamp: Date.now(),
+    });
+
+    return {
+      ok: true,
+      stock: nextStock,
+      movements: nextMovements,
+      purchaseOrders: nextPOs,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: "Network error — could not update PO.",
+    };
+  }
+}
+
+export async function deletePurchaseOrder(poId: string): Promise<{
+  ok: boolean;
+  purchaseOrders?: PurchaseOrder[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "delete_po", poId }),
+    });
+    const data = await res.json();
+    const cached = readLocalInventoryCache();
+    const nextPOs = Array.isArray(data.purchaseOrders)
+      ? data.purchaseOrders
+      : cached.purchaseOrders.filter((p) => p.id !== poId);
+
+    writeLocalCache(cached.stock, cached.movements, nextPOs);
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      stock: cached.stock,
+      movements: cached.movements,
+      purchaseOrders: nextPOs,
+      timestamp: Date.now(),
+    });
+
+    return { ok: true, purchaseOrders: nextPOs };
+  } catch {
+    return { ok: false };
   }
 }

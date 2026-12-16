@@ -338,7 +338,7 @@ export default function BarcodeStudio({
                 target="_blank"
                 rel="noreferrer"
               >
-                Open ↗
+                Open
               </a>
             </div>
 
@@ -410,7 +410,7 @@ export default function BarcodeStudio({
               className="floating-preview-btn"
               onClick={() => setShowPreview(true)}
             >
-              Preview &amp; Print →
+              Preview &amp; Print
             </button>
           </div>
         </div>

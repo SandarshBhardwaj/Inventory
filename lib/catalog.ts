@@ -80,6 +80,35 @@ export type InventoryMovement = {
   balanceAfter: VariantInventory;
 };
 
+export type POCategory = "Product" | "Shades" | "Packaging";
+export type POOrderType =
+  | "Bulk Restock"
+  | "Made to Order (MTO)"
+  | "Sample / Prototype"
+  | "Urgent Replenishment";
+export type POStatus = "Pending" | "Partial Fulfilled" | "Received";
+
+export type PurchaseOrder = {
+  id: string;
+  poNumber: string;
+  orderDate: string; // YYYY-MM-DD
+  receivedDate?: string; // YYYY-MM-DD
+  category: POCategory;
+  productHandle: string;
+  itemName: string;
+  variantId: string;
+  variantLabel: string;
+  sku: string;
+  sellerName: string;
+  orderType: POOrderType;
+  orderedQty: number;
+  receivedQty: number;
+  status: POStatus;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 const SKU_TOKEN_LABELS: Record<string, string> = {
   DRM: "Drum Shade",
   TPR: "Tapered Shade",

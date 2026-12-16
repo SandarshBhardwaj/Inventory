@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   getAllProducts,
   type CatalogProduct,
   type CatalogVariant,
   type InventoryMovement,
+  type PurchaseOrder,
   type StageKey,
   type VariantInventory,
 } from "../../lib/catalog";
@@ -13,12 +15,14 @@ import {
   fetchInventorySnapshot,
   INVENTORY_CHANNEL_NAME,
   MOVEMENTS_CACHE_KEY,
+  PO_CACHE_KEY,
   readLocalInventoryCache,
   resolveVariantStock,
   STOCK_CACHE_KEY,
   type LiveSyncMessage,
 } from "../../lib/inventoryClient";
 import BarcodeStudio from "./BarcodeStudio";
+import POInwardView from "./POInwardView";
 import "./workspace-upgrades.css";
 
 type SearchResult = {
@@ -46,12 +50,17 @@ const products = getAllProducts();
 
 const sections = [
   { id: "overview", label: "Overview", mobileLabel: "Overview", icon: "◫" },
+  { id: "po-inward", label: "PO Inward", mobileLabel: "PO Inward", icon: "⊞" },
   { id: "products", label: "Products & Stock", mobileLabel: "Stock", icon: "▦" },
   { id: "barcodes", label: "Barcode & QR Studio", mobileLabel: "Labels", icon: "▥" },
-  { id: "activity", label: "Activity Log", mobileLabel: "Activity", icon: "↗" },
+  { id: "activity", label: "Activity Log", mobileLabel: "Activity", icon: "≡" },
 ];
 
 export default function Workspace() {
+  const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
+  const [staffEmail, setStaffEmail] = useState("MAZIA Staff");
+
   const [active, setActive] = useState("overview");
   const [search, setSearch] = useState("");
   const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(
@@ -62,9 +71,9 @@ export default function Workspace() {
   );
   const [stockMap, setStockMap] = useState<Record<string, VariantInventory>>({});
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [syncMode, setSyncMode] = useState<string>("loading");
 
-  // Overview clickable stage drill-down state
   const [activeStageDrill, setActiveStageDrill] = useState<StageKey | null>(
     null
   );
@@ -75,6 +84,31 @@ export default function Workspace() {
   >({});
 
   const drillPanelRef = useRef<HTMLDivElement>(null);
+
+  // Auth gate: prevent jumping from scanner/QR directly into admin dashboard without signing in on /
+  useEffect(() => {
+    try {
+      const rawSession = sessionStorage.getItem("mazia_staff_session");
+      if (!rawSession) {
+        router.replace("/");
+        return;
+      }
+      const parsed = JSON.parse(rawSession);
+      if (parsed?.email) setStaffEmail(parsed.email);
+      setAuthChecked(true);
+    } catch {
+      router.replace("/");
+    }
+  }, [router]);
+
+  function handleSignOut() {
+    try {
+      sessionStorage.removeItem("mazia_staff_session");
+    } catch {
+      // Ignore
+    }
+    router.push("/");
+  }
 
   const markVariantUpdated = useCallback((variantId: string) => {
     setRecentlyUpdatedIds((prev) => ({ ...prev, [variantId]: Date.now() }));
@@ -90,7 +124,6 @@ export default function Workspace() {
   const refreshInventory = useCallback(async () => {
     const snap = await fetchInventorySnapshot();
     setStockMap((prev) => {
-      // Detect any variant whose counts changed since last poll so we can highlight it live
       for (const [vid, inv] of Object.entries(snap.stock)) {
         const old = prev[vid];
         if (
@@ -107,11 +140,12 @@ export default function Workspace() {
       return snap.stock;
     });
     setMovements(snap.movements);
+    setPurchaseOrders(snap.purchaseOrders || []);
     setSyncMode(snap.mode);
   }, [markVariantUpdated]);
 
-  // Initial load + Real-time cross-tab BroadcastChannel + storage + visibility + 4s live polling
   useEffect(() => {
+    if (!authChecked) return;
     refreshInventory();
 
     let bc: BroadcastChannel | null = null;
@@ -122,6 +156,9 @@ export default function Workspace() {
           if (event.data?.type === "INVENTORY_UPDATED") {
             setStockMap(event.data.stock);
             setMovements(event.data.movements);
+            if (event.data.purchaseOrders) {
+              setPurchaseOrders(event.data.purchaseOrders);
+            }
             if (event.data.variantId) {
               markVariantUpdated(event.data.variantId);
             }
@@ -129,14 +166,19 @@ export default function Workspace() {
         };
       }
     } catch {
-      // Ignore if BroadcastChannel is unavailable
+      // Ignore
     }
 
     function onStorage(e: StorageEvent) {
-      if (e.key === STOCK_CACHE_KEY || e.key === MOVEMENTS_CACHE_KEY) {
+      if (
+        e.key === STOCK_CACHE_KEY ||
+        e.key === MOVEMENTS_CACHE_KEY ||
+        e.key === PO_CACHE_KEY
+      ) {
         const snap = readLocalInventoryCache();
         setStockMap(snap.stock);
         setMovements(snap.movements);
+        setPurchaseOrders(snap.purchaseOrders || []);
       }
     }
 
@@ -163,7 +205,7 @@ export default function Workspace() {
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
       clearInterval(pollTimer);
     };
-  }, [refreshInventory, markVariantUpdated]);
+  }, [authChecked, refreshInventory, markVariantUpdated]);
 
   const totals = useMemo(() => {
     let totalVariants = 0;
@@ -222,7 +264,6 @@ export default function Workspace() {
     }
     setActiveStageDrill(stageKey);
     setDrillSearch("");
-    // Default to "In Stock Only" if there is stock in this stage; otherwise show all SKUs so it's immediately actionable
     setDrillOnlyInStock(totals.byStage[stageKey] > 0);
     setTimeout(() => {
       drillPanelRef.current?.scrollIntoView({
@@ -264,7 +305,6 @@ export default function Workspace() {
       });
     });
 
-    // Sort highest quantity in that stage first
     rows.sort((a, b) => b.stageQty - a.stageQty);
     return rows;
   }, [activeStageDrill, drillSearch, drillOnlyInStock, stockMap]);
@@ -372,6 +412,24 @@ export default function Workspace() {
     URL.revokeObjectURL(url);
   }
 
+  if (!authChecked) {
+    return (
+      <main
+        style={{
+          minHeight: "100vh",
+          display: "grid",
+          placeItems: "center",
+          background: "#f5f3ed",
+          color: "#77786c",
+          fontSize: 12,
+          letterSpacing: "1.4px",
+        }}
+      >
+        VERIFYING ACCESS…
+      </main>
+    );
+  }
+
   const activeStageMeta = activeStageDrill
     ? STAGE_CARDS.find((c) => c.key === activeStageDrill) || null
     : null;
@@ -383,9 +441,27 @@ export default function Workspace() {
         <div className="mobile-topbar-logo">
           MÂZIA<span>.</span>
         </div>
-        <a className="mobile-scan-pill" href="/scan">
-          <span>⌖</span> Scan Tag
-        </a>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <a className="mobile-scan-pill" href="/scan">
+            <span>⌖</span> Scan Tag
+          </a>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            style={{
+              height: 36,
+              padding: "0 11px",
+              borderRadius: 999,
+              border: "1px solid #dcdad0",
+              background: "#fff",
+              color: "#43463b",
+              fontSize: 11,
+              fontWeight: 600,
+            }}
+          >
+            Sign Out
+          </button>
+        </div>
       </div>
 
       {/* DESKTOP STICKY SIDEBAR */}
@@ -414,16 +490,39 @@ export default function Workspace() {
             style={{ textDecoration: "none" }}
           >
             <span className="nav-icon">⌖</span>
-            Open Scanner ↗
+            Open Scanner
           </a>
         </nav>
 
         <div className="sidebar-bottom">
           <div className="staff-avatar">M</div>
-          <div>
-            <strong>MAZIA Staff</strong>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <strong
+              style={{
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {staffEmail}
+            </strong>
             <span>{syncMode.toUpperCase()}</span>
           </div>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            style={{
+              border: "1px solid #d5d3c8",
+              background: "#fff",
+              borderRadius: 6,
+              padding: "5px 8px",
+              fontSize: 10,
+              fontWeight: 600,
+              color: "#4a4d41",
+            }}
+          >
+            Exit
+          </button>
         </div>
       </aside>
 
@@ -568,7 +667,6 @@ export default function Workspace() {
                     </div>
                     <div className="kpi-card-cta">
                       <span>{isSelected ? "VIEWING LIST" : "VIEW PRODUCTS"}</span>
-                      <span>{isSelected ? "↑" : "↓"}</span>
                     </div>
                   </button>
                 );
@@ -631,7 +729,7 @@ export default function Workspace() {
                   <div className="drilldown-empty-note">
                     Currently <strong>0 units</strong> in{" "}
                     {activeStageMeta.title}. Showing all SKUs below — click{" "}
-                    <strong>Update Stock ↗</strong> on any SKU to add or move
+                    <strong>Update Stock</strong> on any SKU to add or move
                     units and watch this list update live.
                   </div>
                 )}
@@ -674,7 +772,10 @@ export default function Workspace() {
                                 Finish: {variant.finish} · {product.material}
                               </span>
                               <small>
-                                <span className="stage-pill-group" style={{ marginTop: 4 }}>
+                                <span
+                                  className="stage-pill-group"
+                                  style={{ marginTop: 4 }}
+                                >
                                   <span className="stage-pill stage-raw">
                                     Raw: {inventory.raw}
                                   </span>
@@ -713,7 +814,7 @@ export default function Workspace() {
                               target="_blank"
                               rel="noreferrer"
                             >
-                              Update Stock ↗
+                              Update Stock
                             </a>
                           </div>
                         </div>
@@ -727,22 +828,43 @@ export default function Workspace() {
             <div className="workspace-panel">
               <div>
                 <span className="panel-eyebrow">QUICK WORKFLOW</span>
-                <h2>Print minimal QR tags &amp; scan on your phone.</h2>
+                <h2>Create Inward POs or print compact QR labels.</h2>
                 <p>
-                  Compact QR labels with just QR, MÂZIA, and SKU open each
-                  product&apos;s mobile page directly in Google Lens or your
-                  phone camera.
+                  Place bulk vendor purchase orders to bring Raw inventory in,
+                  or generate minimal QR labels for phone scanning.
                 </p>
               </div>
 
-              <button
-                className="primary-action"
-                onClick={() => navigate("barcodes")}
-              >
-                Open Label Studio <span>→</span>
-              </button>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                <button
+                  className="primary-action"
+                  onClick={() => navigate("po-inward")}
+                >
+                  Open PO Inward
+                </button>
+                <button
+                  className="secondary-action"
+                  onClick={() => navigate("barcodes")}
+                >
+                  Open Label Studio
+                </button>
+              </div>
             </div>
           </>
+        )}
+
+        {active === "po-inward" && (
+          <POInwardView
+            products={products}
+            stockMap={stockMap}
+            purchaseOrders={purchaseOrders}
+            onDataUpdated={(payload) => {
+              if (payload.stock) setStockMap(payload.stock);
+              if (payload.movements) setMovements(payload.movements);
+              if (payload.purchaseOrders)
+                setPurchaseOrders(payload.purchaseOrders);
+            }}
+          />
         )}
 
         {active === "products" && (
@@ -842,7 +964,7 @@ export default function Workspace() {
                             target="_blank"
                             rel="noreferrer"
                           >
-                            Update Stock ↗
+                            Update Stock
                           </a>
                         </div>
                       </div>
@@ -909,7 +1031,7 @@ export default function Workspace() {
                             {pTotals.rto > 0 ? ` · RTO:${pTotals.rto}` : ""}
                             {pTotals.reject > 0 ? ` · Rej:${pTotals.reject}` : ""}
                           </span>
-                          <span>View →</span>
+                          <span>View</span>
                         </div>
                       </div>
                     </button>
@@ -953,7 +1075,7 @@ export default function Workspace() {
             {movements.length === 0 ? (
               <p style={{ color: "#7a7b6f", fontSize: 13 }}>
                 No stock movements logged yet. Open any product&apos;s landing
-                page or scan a QR label to log inventory updates.
+                page or place an Inward PO to log inventory updates.
               </p>
             ) : (
               <div className="activity-table-wrap">
@@ -993,7 +1115,7 @@ export default function Workspace() {
                         </td>
                         <td style={{ textTransform: "uppercase" }}>
                           {mv.action === "transfer"
-                            ? `${mv.stage} → ${mv.targetStage}`
+                            ? `${mv.stage} to ${mv.targetStage}`
                             : mv.stage}
                         </td>
                         <td>
@@ -1031,7 +1153,11 @@ export default function Workspace() {
       </section>
 
       {/* FIXED MOBILE BOTTOM TAB BAR */}
-      <nav className="mobile-bottom-nav" aria-label="Primary mobile navigation">
+      <nav
+        className="mobile-bottom-nav"
+        aria-label="Primary mobile navigation"
+        style={{ gridTemplateColumns: "repeat(5, 1fr)" }}
+      >
         {sections.map((item) => (
           <button
             key={item.id}

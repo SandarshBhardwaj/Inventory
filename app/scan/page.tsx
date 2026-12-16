@@ -93,10 +93,24 @@ export default function ScanPage() {
   return (
     <main className="mazia-scan-page">
       <header className="scan-topbar">
-        <a className="scan-wordmark" href="/workspace">
+        <a className="scan-wordmark" href="/">
           MÂZIA<span>.</span>
         </a>
-        <span className="scan-topbar-label">QR &amp; BARCODE SCANNER</span>
+        <a
+          href="/"
+          style={{
+            fontSize: 11,
+            fontWeight: 600,
+            color: "#4a523c",
+            textDecoration: "none",
+            padding: "7px 13px",
+            borderRadius: 999,
+            border: "1px solid rgba(41, 43, 37, 0.14)",
+            background: "#fff",
+          }}
+        >
+          Admin Login
+        </a>
       </header>
 
       <section className="scan-shell">
@@ -104,8 +118,8 @@ export default function ScanPage() {
           <span className="scan-eyebrow">PRODUCT IDENTIFICATION</span>
           <h1>Scan a tag.</h1>
           <p>
-            Reads both compact MAZIA QR labels (also scannable via Google Lens
-            or your phone camera) and short SKU barcodes.
+            Reads compact MAZIA QR labels (also scannable via Google Lens or
+            your phone camera) and short SKU barcodes.
           </p>
         </div>
 
@@ -192,8 +206,7 @@ export default function ScanPage() {
         </form>
 
         <p className="scan-footnote">
-          Tip: Print Compact QR labels in Barcode Studio so staff can scan directly
-          with Google Lens or native phone camera without opening this page first.
+          Staff scanner portal · Admin workspace requires sign-in.
         </p>
       </section>
     </main>

@@ -1,16 +1,14 @@
 /**
- * Multi-Device Cloud Sync via Google Sheets (Raw / Polish / RFD / Reject / RTO)
- * -----------------------------------------------------------------------------
- * 1. Open your Google Sheet -> Extensions -> Apps Script
- * 2. Paste this code -> Deploy -> New deployment -> Web app
- *    - Execute as: Me
- *    - Who has access: Anyone
- * 3. Copy the Web App URL into `.env.local` and Vercel Environment Variables:
- *    GOOGLE_SHEETS_WEBHOOK_URL=https://script.google.com/macros/s/.../exec
+ * Multi-Device Cloud Sync via Google Sheets
+ * Tabs managed automatically:
+ *   1. Inventory_Stock (Raw / Polish / RFD / Reject / RTO per variant)
+ *   2. Inventory_Movements (Full audit log)
+ *   3. Incoming_POs (Purchase Orders & Raw Stock Inward)
  */
 
 const STOCK_SHEET_NAME = "Inventory_Stock";
 const LOG_SHEET_NAME = "Inventory_Movements";
+const PO_SHEET_NAME = "Incoming_POs";
 
 function getOrCreateSheet(ss, name, headers) {
   let sheet = ss.getSheetByName(name);
@@ -31,6 +29,11 @@ function doGet(e) {
     "ID", "Timestamp", "SKU", "Product", "Variant", "Action", "Stage", "Target Stage",
     "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After", "RTO After",
     "Variant ID", "Product Handle"
+  ]);
+  const poSheet = getOrCreateSheet(ss, PO_SHEET_NAME, [
+    "ID", "PO Number", "Order Date", "Received Date", "Category", "Item Name",
+    "Variant", "SKU", "Seller / Vendor", "Order Type", "Ordered Qty", "Received Qty",
+    "Status", "Note", "Variant ID", "Product Handle", "Updated At"
   ]);
 
   const stock = {};
@@ -77,9 +80,125 @@ function doGet(e) {
     });
   }
 
+  const purchaseOrders = [];
+  const poValues = poSheet.getDataRange().getValues();
+  for (let i = poValues.length - 1; i >= 1 && purchaseOrders.length < 300; i--) {
+    const r = poValues[i];
+    if (!r[0]) continue;
+    purchaseOrders.push({
+      id: String(r[0]),
+      poNumber: String(r[1]),
+      orderDate: String(r[2]),
+      receivedDate: r[3] ? String(r[3]) : undefined,
+      category: String(r[4] || "Product"),
+      itemName: String(r[5]),
+      variantLabel: String(r[6]),
+      sku: String(r[7]),
+      sellerName: String(r[8]),
+      orderType: String(r[9] || "Bulk Restock"),
+      orderedQty: Number(r[10]) || 0,
+      receivedQty: Number(r[11]) || 0,
+      status: String(r[12] || "Pending"),
+      note: r[13] ? String(r[13]) : undefined,
+      variantId: String(r[14] || ""),
+      productHandle: String(r[15] || ""),
+      updatedAt: String(r[16] || ""),
+      createdAt: String(r[16] || ""),
+    });
+  }
+
   return ContentService
-    .createTextOutput(JSON.stringify({ stock, movements }))
+    .createTextOutput(JSON.stringify({ stock, movements, purchaseOrders }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+function upsertStockRow(stockSheet, variantId, sku, productTitle, variantLabel, balance, now) {
+  if (!variantId) return;
+  const data = stockSheet.getDataRange().getValues();
+  let foundRow = -1;
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(variantId)) {
+      foundRow = i + 1;
+      break;
+    }
+  }
+  const rowValues = [
+    String(variantId),
+    sku || "",
+    productTitle || "",
+    variantLabel || "",
+    Number(balance.raw) || 0,
+    Number(balance.polish) || 0,
+    Number(balance.rfd) || 0,
+    Number(balance.reject) || 0,
+    Number(balance.rto) || 0,
+    now,
+  ];
+  if (foundRow > 0) {
+    stockSheet.getRange(foundRow, 1, 1, rowValues.length).setValues([rowValues]);
+  } else {
+    stockSheet.appendRow(rowValues);
+  }
+}
+
+function upsertPORow(poSheet, po, now) {
+  const data = poSheet.getDataRange().getValues();
+  let foundRow = -1;
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(po.id)) {
+      foundRow = i + 1;
+      break;
+    }
+  }
+  const rowValues = [
+    po.id,
+    po.poNumber,
+    po.orderDate,
+    po.receivedDate || "",
+    po.category || "Product",
+    po.itemName,
+    po.variantLabel,
+    po.sku,
+    po.sellerName,
+    po.orderType,
+    Number(po.orderedQty) || 0,
+    Number(po.receivedQty) || 0,
+    po.status,
+    po.note || "",
+    po.variantId || "",
+    po.productHandle || "",
+    now,
+  ];
+  if (foundRow > 0) {
+    poSheet.getRange(foundRow, 1, 1, rowValues.length).setValues([rowValues]);
+  } else {
+    poSheet.appendRow(rowValues);
+  }
+}
+
+function appendMovementRow(logSheet, mv) {
+  if (!mv) return;
+  const b = mv.balanceAfter || { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 };
+  logSheet.appendRow([
+    mv.id,
+    mv.timestamp,
+    mv.sku,
+    mv.productTitle,
+    mv.variantLabel,
+    mv.action,
+    mv.stage,
+    mv.targetStage || "",
+    mv.quantity,
+    mv.reason || "",
+    mv.note || "",
+    b.raw,
+    b.polish,
+    b.rfd,
+    b.reject,
+    b.rto,
+    mv.variantId,
+    mv.productHandle,
+  ]);
 }
 
 function doPost(e) {
@@ -93,61 +212,51 @@ function doPost(e) {
     "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After", "RTO After",
     "Variant ID", "Product Handle"
   ]);
+  const poSheet = getOrCreateSheet(ss, PO_SHEET_NAME, [
+    "ID", "PO Number", "Order Date", "Received Date", "Category", "Item Name",
+    "Variant", "SKU", "Seller / Vendor", "Order Type", "Ordered Qty", "Received Qty",
+    "Status", "Note", "Variant ID", "Product Handle", "Updated At"
+  ]);
 
-  const variantId = String(payload.variantId);
-  const balance = payload.balance || { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 };
   const now = new Date().toISOString();
 
-  const data = stockSheet.getDataRange().getValues();
-  let foundRow = -1;
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0]) === variantId) {
-      foundRow = i + 1;
-      break;
+  if (payload.action === "create_po") {
+    const pos = payload.purchaseOrders || [];
+    const mvs = payload.movements || [];
+    for (let i = 0; i < pos.length; i++) upsertPORow(poSheet, pos[i], now);
+    for (let j = 0; j < mvs.length; j++) {
+      appendMovementRow(logSheet, mvs[j]);
+      upsertStockRow(stockSheet, mvs[j].variantId, mvs[j].sku, mvs[j].productTitle, mvs[j].variantLabel, mvs[j].balanceAfter, now);
     }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
   }
 
-  const rowValues = [
-    variantId,
-    payload.sku || "",
-    payload.productTitle || "",
-    payload.variantLabel || "",
-    Number(balance.raw) || 0,
-    Number(balance.polish) || 0,
-    Number(balance.rfd) || 0,
-    Number(balance.reject) || 0,
-    Number(balance.rto) || 0,
-    now,
-  ];
-
-  if (foundRow > 0) {
-    stockSheet.getRange(foundRow, 1, 1, rowValues.length).setValues([rowValues]);
-  } else {
-    stockSheet.appendRow(rowValues);
+  if (payload.action === "receive_po") {
+    if (payload.po) upsertPORow(poSheet, payload.po, now);
+    if (payload.movement) appendMovementRow(logSheet, payload.movement);
+    if (payload.balance) {
+      upsertStockRow(stockSheet, payload.variantId, payload.sku, payload.productTitle, payload.variantLabel, payload.balance, now);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
   }
 
-  const mv = payload.movement;
-  if (mv) {
-    logSheet.appendRow([
-      mv.id,
-      mv.timestamp,
-      mv.sku,
-      mv.productTitle,
-      mv.variantLabel,
-      mv.action,
-      mv.stage,
-      mv.targetStage || "",
-      mv.quantity,
-      mv.reason || "",
-      mv.note || "",
-      balance.raw,
-      balance.polish,
-      balance.rfd,
-      balance.reject,
-      balance.rto,
-      mv.variantId,
-      mv.productHandle,
-    ]);
+  if (payload.action === "delete_po") {
+    const data = poSheet.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]) === String(payload.poId)) {
+        poSheet.deleteRow(i + 1);
+        break;
+      }
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  // Standard inventory update
+  if (payload.balance) {
+    upsertStockRow(stockSheet, payload.variantId, payload.sku, payload.productTitle, payload.variantLabel, payload.balance, now);
+  }
+  if (payload.movement) {
+    appendMovementRow(logSheet, payload.movement);
   }
 
   return ContentService

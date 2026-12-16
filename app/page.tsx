@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState, type FormEvent } from "react";
@@ -6,12 +5,25 @@ import { useRouter } from "next/navigation";
 
 export default function Home() {
   const [showPassword, setShowPassword] = useState(false);
+  const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
-const router = useRouter();
- function handleLogin(event: FormEvent<HTMLFormElement>) {
-  event.preventDefault();
-  router.push("/workspace");
-}
+  const router = useRouter();
+
+  function handleLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      sessionStorage.setItem(
+        "mazia_staff_session",
+        JSON.stringify({
+          email: email.trim() || "staff@maziahome.com",
+          loggedInAt: Date.now(),
+        })
+      );
+    } catch {
+      // Ignore storage error
+    }
+    router.push("/workspace");
+  }
 
   return (
     <main className="login-page">
@@ -93,6 +105,8 @@ const router = useRouter();
                 type="email"
                 placeholder="name@maziahome.com"
                 autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 required
               />
             </div>
@@ -117,9 +131,8 @@ const router = useRouter();
               </div>
             </div>
 
-            <button className="login-button" type="submit">
+            <button className="login-button" type="submit" style={{ justifyContent: "center" }}>
               <span>Sign in to workspace</span>
-              <span className="button-arrow">→</span>
             </button>
 
             {message && (
@@ -136,7 +149,7 @@ const router = useRouter();
 
         <div className="login-bottom">
           <span>© 2026 MAZIA HOME</span>
-          <span>INTERNAL SYSTEMS · V1.0</span>
+          <span>INTERNAL SYSTEMS · V2.3</span>
         </div>
       </section>
     </main>

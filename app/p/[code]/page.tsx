@@ -6,11 +6,14 @@ import {
   ALL_STAGES,
   lookupCatalogByCode,
   type InventoryMovement,
+  type PurchaseOrder,
   type StageKey,
   type VariantInventory,
 } from "../../../lib/catalog";
 import {
+  createPurchaseOrders,
   fetchInventorySnapshot,
+  receivePurchaseOrder,
   resolveVariantStock,
   submitInventoryChange,
 } from "../../../lib/inventoryClient";
@@ -60,7 +63,7 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     {
       target: "polish",
       title: "Move to Polish",
-      subtitle: "Raw → Polish (Send for finishing)",
+      subtitle: "Raw to Polish (Send for finishing)",
       tone: "forward",
       reasons: [
         "Sent for Polishing",
@@ -71,7 +74,7 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     {
       target: "reject",
       title: "Reject Raw",
-      subtitle: "Raw → Reject Inventory (Defect / disliked)",
+      subtitle: "Raw to Reject Inventory (Defect / disliked)",
       tone: "reject",
       reasons: [
         "Wood / Stone Defect",
@@ -85,7 +88,7 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     {
       target: "rfd",
       title: "Move to RFD",
-      subtitle: "Polish → RFD (Ready for dispatch)",
+      subtitle: "Polish to RFD (Ready for dispatch)",
       tone: "forward",
       reasons: [
         "QC Passed · Ready for Dispatch",
@@ -96,7 +99,7 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     {
       target: "raw",
       title: "Repolish / Back to Production",
-      subtitle: "Polish → Raw (Send back for rework)",
+      subtitle: "Polish to Raw (Send back for rework)",
       tone: "rework",
       reasons: [
         "Needs Repolish",
@@ -107,7 +110,7 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     {
       target: "reject",
       title: "Reject Polish",
-      subtitle: "Polish → Reject Inventory (Damaged / defective)",
+      subtitle: "Polish to Reject Inventory (Damaged / defective)",
       tone: "reject",
       reasons: [
         "Finish Defect (Reject)",
@@ -120,7 +123,7 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     {
       target: "polish",
       title: "Send Back to Polish",
-      subtitle: "RFD → Polish (Touch-up / repolish)",
+      subtitle: "RFD to Polish (Touch-up / repolish)",
       tone: "rework",
       reasons: [
         "Needs Repolish / Touch-Up",
@@ -131,7 +134,7 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     {
       target: "reject",
       title: "Move to Reject",
-      subtitle: "RFD → Reject Inventory (Damaged in storage)",
+      subtitle: "RFD to Reject Inventory (Damaged in storage)",
       tone: "reject",
       reasons: [
         "Damaged in Storage / Handling",
@@ -143,8 +146,8 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
   rto: [
     {
       target: "rfd",
-      title: "RTO QC Pass → RFD",
-      subtitle: "RTO → RFD (Good condition, ready to re-dispatch)",
+      title: "RTO QC Pass to RFD",
+      subtitle: "RTO to RFD (Good condition, ready to re-dispatch)",
       tone: "forward",
       reasons: [
         "RTO QC Passed · Intact",
@@ -154,8 +157,8 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     },
     {
       target: "polish",
-      title: "RTO → Repolish",
-      subtitle: "RTO → Polish (Minor scuff / touch-up needed)",
+      title: "RTO to Repolish",
+      subtitle: "RTO to Polish (Minor scuff / touch-up needed)",
       tone: "rework",
       reasons: [
         "Minor Transit Scuff · Repolish",
@@ -164,8 +167,8 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     },
     {
       target: "reject",
-      title: "RTO Damaged → Reject",
-      subtitle: "RTO → Reject Inventory (Broken in transit)",
+      title: "RTO Damaged to Reject",
+      subtitle: "RTO to Reject Inventory (Broken in transit)",
       tone: "reject",
       reasons: [
         "Damaged in Courier Transit",
@@ -178,14 +181,14 @@ const TRANSFER_OPTIONS_BY_STAGE: Record<StageKey, TransferOption[]> = {
     {
       target: "raw",
       title: "Recover to Raw",
-      subtitle: "Reject → Raw (Rework in workshop)",
+      subtitle: "Reject to Raw (Rework in workshop)",
       tone: "rework",
       reasons: ["Sent for Rework", "Salvaged to Workshop"],
     },
     {
       target: "polish",
       title: "Recover to Polish",
-      subtitle: "Reject → Polish (Repolish & restore)",
+      subtitle: "Reject to Polish (Repolish & restore)",
       tone: "forward",
       reasons: ["Sent for Repolish", "Restored to Finishing"],
     },
@@ -201,15 +204,7 @@ const RFD_OUT_REASONS = [
 ];
 
 const IN_REASONS_BY_STAGE: Partial<Record<StageKey, string[]>> = {
-  raw: [
-    "New Workshop / Artisan Receipt",
-    "Vendor Raw Delivery",
-    "Stock Audit (+)",
-  ],
-  rfd: [
-    "Showroom Return",
-    "Opening / Audit Stock (+)",
-  ],
+  rfd: ["Showroom Return", "Opening / Audit Stock (+)"],
   rto: [
     "Courier RTO Parcel Received",
     "Delhivery / 3PL RTO Return",
@@ -250,6 +245,7 @@ function ProductLandingContent() {
   const [selectedVariantId, setSelectedVariantId] = useState<string>("");
   const [stockMap, setStockMap] = useState<Record<string, VariantInventory>>({});
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [storageMode, setStorageMode] = useState<string>("loading");
   const [loading, setLoading] = useState(true);
 
@@ -259,6 +255,11 @@ function ProductLandingContent() {
   const [quantity, setQuantity] = useState<number>(1);
   const [reason, setReason] = useState<string>(RFD_OUT_REASONS[0]);
   const [note, setNote] = useState<string>("");
+
+  // Quick PO Inward fields when logging Raw Inward on mobile
+  const [poVendor, setPoVendor] = useState<string>("");
+  const [poNumberInput, setPoNumberInput] = useState<string>("");
+
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -287,6 +288,7 @@ function ProductLandingContent() {
       if (!active) return;
       setStockMap(snap.stock);
       setMovements(snap.movements);
+      setPurchaseOrders(snap.purchaseOrders || []);
       setStorageMode(snap.mode);
       setLoading(false);
     });
@@ -310,6 +312,15 @@ function ProductLandingContent() {
     }
     return resolveVariantStock(stockMap, selectedVariant);
   }, [stockMap, selectedVariant]);
+
+  const openPOsForVariant = useMemo(() => {
+    if (!selectedVariant) return [];
+    return purchaseOrders.filter(
+      (po) =>
+        po.variantId === selectedVariant.id &&
+        (po.status === "Pending" || po.status === "Partial Fulfilled")
+    );
+  }, [purchaseOrders, selectedVariant]);
 
   const recentForVariant = useMemo(() => {
     if (!selectedVariant) return [];
@@ -363,7 +374,7 @@ function ProductLandingContent() {
         stage === "reject" ? REJECT_OUT_REASONS[0] : RFD_OUT_REASONS[0]
       );
     } else if (nextAction === "in") {
-      const inReasons = IN_REASONS_BY_STAGE[stage] || ["Stock Audit (+)"];
+      const inReasons = IN_REASONS_BY_STAGE[stage] || ["PO Inward Receipt"];
       setReason(inReasons[0]);
     }
   }
@@ -385,8 +396,31 @@ function ProductLandingContent() {
     if (action === "out") {
       return stage === "reject" ? REJECT_OUT_REASONS : RFD_OUT_REASONS;
     }
-    return IN_REASONS_BY_STAGE[stage] || ["Stock Audit (+)"];
+    return IN_REASONS_BY_STAGE[stage] || ["PO Inward Receipt"];
   }, [stage, action, targetStage]);
+
+  async function handleReceiveExistingPO(po: PurchaseOrder) {
+    if (saving) return;
+    setSaving(true);
+    setFeedback(null);
+    const res = await receivePurchaseOrder({ poId: po.id });
+    setSaving(false);
+    if (!res.ok) {
+      setFeedback({
+        type: "error",
+        text: res.error || "Could not receive PO.",
+      });
+      return;
+    }
+    if (res.stock) setStockMap(res.stock);
+    if (res.movements) setMovements(res.movements);
+    if (res.purchaseOrders) setPurchaseOrders(res.purchaseOrders);
+    const rem = po.orderedQty - po.receivedQty;
+    setFeedback({
+      type: "success",
+      text: `Received +${rem} Raw units from ${po.poNumber} (${po.sellerName}).`,
+    });
+  }
 
   async function handleConfirm() {
     if (!product || !selectedVariant || saving) return;
@@ -394,6 +428,55 @@ function ProductLandingContent() {
       setFeedback({
         type: "error",
         text: "Enter a whole number greater than 0.",
+      });
+      return;
+    }
+
+    // If logging Raw Inward, create a real Received PO record so it syncs with the PO Inward dashboard!
+    if (stage === "raw" && action === "in") {
+      setSaving(true);
+      setFeedback(null);
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const poRes = await createPurchaseOrders({
+        poNumber: poNumberInput.trim() || undefined,
+        sellerName: poVendor.trim() || "Workshop / Artisan",
+        orderType: "Bulk Restock",
+        orderDate: todayIso,
+        initialStatus: "Received",
+        receivedDate: todayIso,
+        note: note.trim() || undefined,
+        items: [
+          {
+            category: "Product",
+            productHandle: product.handle,
+            itemName: product.title,
+            variantId: selectedVariant.id,
+            variantLabel: selectedVariant.label,
+            sku: selectedVariant.scanCode,
+            orderedQty: quantity,
+            receivedQty: quantity,
+          },
+        ],
+      });
+      setSaving(false);
+
+      if (!poRes.ok) {
+        setFeedback({
+          type: "error",
+          text: poRes.error || "Failed to log PO Inward.",
+        });
+        return;
+      }
+
+      if (poRes.stock) setStockMap(poRes.stock);
+      if (poRes.movements) setMovements(poRes.movements);
+      if (poRes.purchaseOrders) setPurchaseOrders(poRes.purchaseOrders);
+      setQuantity(1);
+      setNote("");
+      setPoNumberInput("");
+      setFeedback({
+        type: "success",
+        text: `Logged PO Inward (+${quantity} Raw) for ${selectedVariant.scanCode}.`,
       });
       return;
     }
@@ -444,7 +527,7 @@ function ProductLandingContent() {
         ? `Added +${res.movement.quantity} to ${STAGE_META[stage].label} (${selectedVariant.scanCode}).`
         : action === "out"
           ? `Dispatched / Out −${res.movement.quantity} from ${STAGE_META[stage].label} (${reason}).`
-          : `Moved ${res.movement.quantity} from ${STAGE_META[stage].label} → ${STAGE_META[targetStage].label}.`;
+          : `Moved ${res.movement.quantity} from ${STAGE_META[stage].label} to ${STAGE_META[targetStage].label}.`;
 
     setFeedback({ type: "success", text: summaryText });
   }
@@ -470,7 +553,7 @@ function ProductLandingContent() {
     return (
       <main className="portal-page">
         <header className="portal-header">
-          <a className="portal-logo" href="/workspace">
+          <a className="portal-logo" href="/">
             MÂZIA<span>.</span>
           </a>
           <div className="header-right">
@@ -499,9 +582,9 @@ function ProductLandingContent() {
             <button
               className="portal-secondary"
               type="button"
-              onClick={() => router.push("/workspace")}
+              onClick={() => router.push("/")}
             >
-              Go to Workspace
+              Staff Login
             </button>
           </div>
         </section>
@@ -527,7 +610,7 @@ function ProductLandingContent() {
   return (
     <main className="portal-page">
       <header className="portal-header">
-        <a className="portal-logo" href="/workspace">
+        <a className="portal-logo" href="/">
           MÂZIA<span>.</span>
         </a>
         <div className="header-right">
@@ -734,7 +817,7 @@ function ProductLandingContent() {
               </span>
               <h2>
                 {stage === "raw"
-                  ? "Move or reject Raw stock"
+                  ? "Move Raw or log PO Inward"
                   : stage === "polish"
                     ? "Move Polish to RFD or rework"
                     : stage === "rfd"
@@ -757,14 +840,14 @@ function ProductLandingContent() {
                 className={action === "transfer" ? "active" : ""}
                 onClick={() => handleActionTabChange("transfer")}
               >
-                ⇄ Move / Reject Raw
+                Move / Reject Raw
               </button>
               <button
                 type="button"
                 className={action === "in" ? "active tab-in" : ""}
                 onClick={() => handleActionTabChange("in")}
               >
-                + Receive Raw In
+                + PO Inward (Raw In)
               </button>
             </div>
           )}
@@ -791,7 +874,7 @@ function ProductLandingContent() {
                 className={action === "transfer" ? "active" : ""}
                 onClick={() => handleActionTabChange("transfer")}
               >
-                ⇄ Send Back / Reject
+                Send Back / Reject
               </button>
               <button
                 type="button"
@@ -810,7 +893,7 @@ function ProductLandingContent() {
                 className={action === "transfer" ? "active" : ""}
                 onClick={() => handleActionTabChange("transfer")}
               >
-                ⇄ Route RTO (RFD / Polish / Reject)
+                Route RTO (RFD / Polish / Reject)
               </button>
               <button
                 type="button"
@@ -829,7 +912,7 @@ function ProductLandingContent() {
                 className={action === "transfer" ? "active" : ""}
                 onClick={() => handleActionTabChange("transfer")}
               >
-                ⇄ Recover / Rework
+                Recover / Rework
               </button>
               <button
                 type="button"
@@ -838,6 +921,99 @@ function ProductLandingContent() {
               >
                 − Scrap / Write-Off
               </button>
+            </div>
+          )}
+
+          {/* OPEN INCOMING POs FOR THIS SKU WHEN ON RAW + PO INWARD */}
+          {stage === "raw" && action === "in" && openPOsForVariant.length > 0 && (
+            <div
+              style={{
+                marginBottom: 16,
+                padding: 14,
+                borderRadius: 14,
+                border: "1px solid #d5dcc8",
+                background: "#f3f6ed",
+              }}
+            >
+              <span className="portal-eyebrow" style={{ marginBottom: 8 }}>
+                OPEN INCOMING POS FOR {selectedVariant.scanCode}
+              </span>
+              <div style={{ display: "grid", gap: 8 }}>
+                {openPOsForVariant.map((po) => {
+                  const rem = po.orderedQty - po.receivedQty;
+                  return (
+                    <div
+                      key={po.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        background: "#fff",
+                        border: "1px solid #e4e6dc",
+                      }}
+                    >
+                      <div>
+                        <strong style={{ fontSize: 12.5 }}>
+                          {po.poNumber} · {po.sellerName}
+                        </strong>
+                        <div style={{ fontSize: 11, color: "#686a5e" }}>
+                          Ordered: {po.orderedQty} · Received: {po.receivedQty}{" "}
+                          (Remaining: {rem})
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleReceiveExistingPO(po)}
+                        style={{
+                          height: 36,
+                          padding: "0 12px",
+                          borderRadius: 9,
+                          border: 0,
+                          background: "#455c2b",
+                          color: "#fff",
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        Receive +{rem}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* PO VENDOR + PO NUMBER FIELDS WHEN ON RAW + PO INWARD */}
+          {stage === "raw" && action === "in" && (
+            <div className="spec-grid" style={{ marginBottom: 4 }}>
+              <label className="field-label">
+                SELLER / VENDOR NAME
+                <input
+                  type="text"
+                  className="portal-text-input"
+                  placeholder="e.g. Shree Ram Stone Art"
+                  value={poVendor}
+                  onChange={(e) => setPoVendor(e.target.value)}
+                />
+              </label>
+
+              <label className="field-label">
+                PO NUMBER (AUTO IF BLANK)
+                <input
+                  type="text"
+                  className="portal-text-input"
+                  placeholder="e.g. PO-105"
+                  value={poNumberInput}
+                  onChange={(e) => setPoNumberInput(e.target.value)}
+                />
+              </label>
             </div>
           )}
 
@@ -874,22 +1050,24 @@ function ProductLandingContent() {
             </div>
           )}
 
-          {/* REASON SELECTOR */}
-          <div className="spec-grid single-col-reason">
-            <label className="field-label">
-              REASON
-              <select
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-              >
-                {activeReasons.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          {/* REASON SELECTOR (HIDDEN ON RAW PO INWARD SINCE PO FIELDS REPLACE IT) */}
+          {!(stage === "raw" && action === "in") && (
+            <div className="spec-grid single-col-reason">
+              <label className="field-label">
+                REASON
+                <select
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                >
+                  {activeReasons.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
 
           <div className="quantity-heading">
             <span className="portal-eyebrow">QUANTITY</span>
@@ -962,18 +1140,18 @@ function ProductLandingContent() {
             <div>
               <span>
                 {action === "transfer"
-                  ? `${STAGE_META[stage].label} → ${STAGE_META[targetStage].label}`
+                  ? `${STAGE_META[stage].label} to ${STAGE_META[targetStage].label}`
                   : `${STAGE_META[stage].label} Stock`}
               </span>
               <strong>
                 {action === "transfer"
-                  ? `${currentInventory[stage]} → ${Math.max(
+                  ? `${currentInventory[stage]} to ${Math.max(
                       0,
                       currentInventory[stage] - quantity
-                    )}  |  ${currentInventory[targetStage]} → ${
+                    )}  |  ${currentInventory[targetStage]} to ${
                       currentInventory[targetStage] + quantity
                     }`
-                  : `${activeStageBalance} → ${projectedBalance}`}
+                  : `${activeStageBalance} to ${projectedBalance}`}
               </strong>
             </div>
           </div>
@@ -990,13 +1168,15 @@ function ProductLandingContent() {
           >
             {saving
               ? "SAVING…"
-              : action === "in"
-                ? `CONFIRM +${quantity} ${STAGE_META[stage].short} IN`
-                : action === "out"
-                  ? `CONFIRM −${quantity} ${STAGE_META[stage].short} OUT (${reason.toUpperCase()})`
-                  : targetStage === "reject"
-                    ? `REJECT ${quantity} ${STAGE_META[stage].short} → REJECT INVENTORY`
-                    : `MOVE ${quantity} ${STAGE_META[stage].short} → ${STAGE_META[targetStage].short}`}
+              : stage === "raw" && action === "in"
+                ? `LOG PO INWARD (+${quantity} RAW)`
+                : action === "in"
+                  ? `CONFIRM +${quantity} ${STAGE_META[stage].short} IN`
+                  : action === "out"
+                    ? `CONFIRM −${quantity} ${STAGE_META[stage].short} OUT (${reason.toUpperCase()})`
+                    : targetStage === "reject"
+                      ? `REJECT ${quantity} ${STAGE_META[stage].short} TO REJECT INVENTORY`
+                      : `MOVE ${quantity} ${STAGE_META[stage].short} TO ${STAGE_META[targetStage].short}`}
           </button>
 
           {insufficientStock && (
@@ -1040,7 +1220,7 @@ function ProductLandingContent() {
                       ? `Inventory In · ${STAGE_META[mv.stage]?.label || mv.stage}`
                       : mv.action === "out"
                         ? `Inventory Out · ${STAGE_META[mv.stage]?.label || mv.stage}`
-                        : `Moved ${STAGE_META[mv.stage]?.label || mv.stage} → ${
+                        : `Moved ${STAGE_META[mv.stage]?.label || mv.stage} to ${
                             STAGE_META[mv.targetStage || "polish"]?.label ||
                             mv.targetStage
                           }`}
@@ -1092,9 +1272,7 @@ function ProductLandingContent() {
               value={jumpCode}
               onChange={(e) => setJumpCode(e.target.value)}
             />
-            <button type="submit">
-              Go <span>→</span>
-            </button>
+            <button type="submit">Go</button>
           </form>
         </div>
       </div>
