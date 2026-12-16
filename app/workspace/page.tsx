@@ -1584,7 +1584,8 @@ export default function Workspace() {
                     </p>
                   </div>
                 ) : (
-                  <div className="product-grid">
+                  <>
+                    <div className="product-grid">
                     {(deferredCatalogQuery.trim()
                       ? filteredCatalogProducts
                       : filteredCatalogProducts.slice(0, productsPageLimit)
@@ -1690,10 +1691,12 @@ export default function Workspace() {
                         </button>
                       </div>
                     )}
-                </>
-              )}
-            </div>
-          )}
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
 
         {active === "barcodes" && (
           <BarcodeStudio
