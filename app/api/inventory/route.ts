@@ -3,7 +3,10 @@ import { promises as fs } from "fs";
 import path from "path";
 import {
   ALL_STAGES,
+  buildMergedCatalog,
+  cleanSkuValue,
   normalizeVariantInventory,
+  type CustomProductInput,
   type InventoryMovement,
   type POCategory,
   type POOrderType,
@@ -11,6 +14,7 @@ import {
   type PurchaseOrder,
   type StageKey,
   type VariantInventory,
+  type VariantOverride,
 } from "../../../lib/catalog";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +23,8 @@ type InventoryStore = {
   stock: Record<string, VariantInventory>;
   movements: InventoryMovement[];
   purchaseOrders: PurchaseOrder[];
+  customProducts: CustomProductInput[];
+  variantOverrides: Record<string, VariantOverride>;
 };
 
 const STORE_PATH = path.join(process.cwd(), "data", "inventory-store.json");
@@ -28,6 +34,8 @@ let memoryStore: InventoryStore = {
   stock: {},
   movements: [],
   purchaseOrders: [],
+  customProducts: [],
+  variantOverrides: {},
 };
 
 const ALLOWED_TRANSITIONS: Record<StageKey, StageKey[]> = {
@@ -59,6 +67,13 @@ async function readStore(): Promise<{
           purchaseOrders: Array.isArray(data.purchaseOrders)
             ? data.purchaseOrders
             : memoryStore.purchaseOrders,
+          customProducts: Array.isArray(data.customProducts)
+            ? data.customProducts
+            : memoryStore.customProducts,
+          variantOverrides:
+            data.variantOverrides && typeof data.variantOverrides === "object"
+              ? data.variantOverrides
+              : memoryStore.variantOverrides,
         };
         memoryStore = store;
         return { store, mode: "google-sheets" };
@@ -81,6 +96,13 @@ async function readStore(): Promise<{
       purchaseOrders: Array.isArray(parsed.purchaseOrders)
         ? parsed.purchaseOrders
         : [],
+      customProducts: Array.isArray(parsed.customProducts)
+        ? parsed.customProducts
+        : [],
+      variantOverrides:
+        parsed.variantOverrides && typeof parsed.variantOverrides === "object"
+          ? parsed.variantOverrides
+          : {},
     };
     memoryStore = store;
     return { store, mode: "local-json" };
@@ -123,6 +145,8 @@ export async function GET() {
     stock: store.stock,
     movements: store.movements.slice(0, 200),
     purchaseOrders: store.purchaseOrders.slice(0, 300),
+    customProducts: store.customProducts,
+    variantOverrides: store.variantOverrides,
     mode,
   });
 }
@@ -138,6 +162,16 @@ type POItemInput = {
   receivedQty: number;
 };
 
+function slugifyHandle(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "product"
+  );
+}
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -146,7 +180,185 @@ export async function POST(request: Request) {
     const todayIso = now.slice(0, 10);
 
     // -------------------------------------------------------------------------
-    // BRANCH A: Create Incoming PO (single item or multi-item batch)
+    // BRANCH 1: Add New Product (with 1 or more variants/SKUs)
+    // -------------------------------------------------------------------------
+    if (body.kind === "add_product") {
+      const title = String(body.title || "").trim();
+      if (!title) {
+        return NextResponse.json(
+          { error: "Product name is required." },
+          { status: 400 }
+        );
+      }
+
+      const rawVariants = Array.isArray(body.variants) ? body.variants : [];
+      if (rawVariants.length === 0) {
+        return NextResponse.json(
+          { error: "Add at least one variant." },
+          { status: 400 }
+        );
+      }
+
+      const mergedCatalog = buildMergedCatalog(
+        store.customProducts,
+        store.variantOverrides
+      );
+
+      // Check duplicate SKUs
+      const existingSkuSet = new Set<string>();
+      for (const p of mergedCatalog) {
+        for (const v of p.variants) {
+          if (v.cleanSku) existingSkuSet.add(v.cleanSku.toLowerCase());
+        }
+      }
+
+      const nextIndex = mergedCatalog.length + 1;
+      const shortCode = `P${String(nextIndex).padStart(3, "0")}`;
+      const handle = `custom-${slugifyHandle(title)}-${Date.now()
+        .toString(36)
+        .slice(-4)}`;
+      const finish = String(body.finish || "").trim() || "Standard Finish";
+      const material = String(body.material || "").trim() || "Handcrafted";
+      const productImage = String(body.image || "").trim() || null;
+
+      const builtVariants: CustomProductInput["variants"] = [];
+      const seenBatchSkus = new Set<string>();
+
+      for (let i = 0; i < rawVariants.length; i++) {
+        const rv = rawVariants[i];
+        const cleanedSku = cleanSkuValue(rv.sku);
+        if (cleanedSku) {
+          const lower = cleanedSku.toLowerCase();
+          if (existingSkuSet.has(lower) || seenBatchSkus.has(lower)) {
+            return NextResponse.json(
+              { error: `SKU "${cleanedSku}" is already assigned to another product.` },
+              { status: 400 }
+            );
+          }
+          seenBatchSkus.add(lower);
+        }
+
+        builtVariants.push({
+          id: `${handle}::v${i + 1}`,
+          sku: cleanedSku,
+          label:
+            String(rv.label || "").trim() ||
+            (rawVariants.length === 1 ? "Standard" : `Variant ${i + 1}`),
+          finish: String(rv.finish || "").trim() || finish,
+          image: String(rv.image || "").trim() || productImage,
+        });
+      }
+
+      const newProduct: CustomProductInput = {
+        handle,
+        shortCode,
+        title,
+        vendor: "MÂZIA",
+        finish,
+        material,
+        image: productImage,
+        createdAt: now,
+        variants: builtVariants,
+      };
+
+      store.customProducts = [newProduct, ...store.customProducts];
+
+      const mode = await writeStore(store, {
+        action: "add_product",
+        customProduct: newProduct,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        product: newProduct,
+        customProducts: store.customProducts,
+        variantOverrides: store.variantOverrides,
+        mode,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // BRANCH 2: Add or Change SKU (and optional label/finish) for an Existing Variant
+    // -------------------------------------------------------------------------
+    if (body.kind === "update_variant_sku") {
+      const variantId = String(body.variantId || "").trim();
+      if (!variantId) {
+        return NextResponse.json(
+          { error: "Variant ID is required." },
+          { status: 400 }
+        );
+      }
+
+      const nextSku = cleanSkuValue(body.sku);
+      const nextLabel =
+        body.label !== undefined ? String(body.label).trim() : undefined;
+      const nextFinish =
+        body.finish !== undefined ? String(body.finish).trim() : undefined;
+
+      const mergedCatalog = buildMergedCatalog(
+        store.customProducts,
+        store.variantOverrides
+      );
+
+      // Ensure SKU isn't used by a DIFFERENT variant
+      if (nextSku) {
+        const lower = nextSku.toLowerCase();
+        for (const p of mergedCatalog) {
+          for (const v of p.variants) {
+            if (v.id !== variantId && v.cleanSku?.toLowerCase() === lower) {
+              return NextResponse.json(
+                {
+                  error: `SKU "${nextSku}" is already used by ${p.title} (${v.label}).`,
+                },
+                { status: 400 }
+              );
+            }
+          }
+        }
+      }
+
+      const existingOverride = store.variantOverrides[variantId] || {};
+      const updatedOverride: VariantOverride = {
+        ...existingOverride,
+        sku: nextSku || "",
+        ...(nextLabel !== undefined && nextLabel.length > 0
+          ? { label: nextLabel }
+          : {}),
+        ...(nextFinish !== undefined && nextFinish.length > 0
+          ? { finish: nextFinish }
+          : {}),
+      };
+
+      store.variantOverrides[variantId] = updatedOverride;
+
+      // Also update inside customProducts if it belongs to a custom product
+      for (const cp of store.customProducts) {
+        const vMatch = cp.variants.find((v) => v.id === variantId);
+        if (vMatch) {
+          vMatch.sku = nextSku;
+          if (nextLabel) vMatch.label = nextLabel;
+          if (nextFinish) vMatch.finish = nextFinish;
+        }
+      }
+
+      const mode = await writeStore(store, {
+        action: "update_variant_sku",
+        variantId,
+        override: updatedOverride,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        variantId,
+        override: updatedOverride,
+        customProducts: store.customProducts,
+        variantOverrides: store.variantOverrides,
+        mode,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // BRANCH 3: Create Incoming PO (single item or multi-item batch)
     // -------------------------------------------------------------------------
     if (body.kind === "create_po") {
       const items: POItemInput[] = Array.isArray(body.items) ? body.items : [];
@@ -157,10 +369,12 @@ export async function POST(request: Request) {
         );
       }
 
-      const sellerName = String(body.sellerName || "").trim() || "Workshop / Vendor";
+      const sellerName =
+        String(body.sellerName || "").trim() || "Workshop / Vendor";
       const orderType = (body.orderType || "Bulk Restock") as POOrderType;
       const orderDate = String(body.orderDate || todayIso).trim();
-      const initialStatus = (body.initialStatus || "Incoming (Pending)") as string;
+      const initialStatus = (body.initialStatus ||
+        "Incoming (Pending)") as string;
       const receivedDateInput = String(body.receivedDate || todayIso).trim();
       const note = String(body.note || "").trim();
 
@@ -213,7 +427,6 @@ export async function POST(request: Request) {
 
         createdPOs.push(po);
 
-        // If any quantity was received immediately, add it to RAW inventory
         if (recQty > 0 && item.variantId) {
           const current = normalizeVariantInventory(store.stock[item.variantId]);
           const nextBal: VariantInventory = {
@@ -269,7 +482,7 @@ export async function POST(request: Request) {
     }
 
     // -------------------------------------------------------------------------
-    // BRANCH B: Receive (full or partial) an existing Incoming PO -> adds to RAW
+    // BRANCH 4: Receive existing Incoming PO -> adds to RAW
     // -------------------------------------------------------------------------
     if (body.kind === "receive_po") {
       const poId = String(body.poId || "");
@@ -361,7 +574,7 @@ export async function POST(request: Request) {
     }
 
     // -------------------------------------------------------------------------
-    // BRANCH C: Delete PO record
+    // BRANCH 5: Delete PO record
     // -------------------------------------------------------------------------
     if (body.kind === "delete_po") {
       const poId = String(body.poId || "");
@@ -375,7 +588,7 @@ export async function POST(request: Request) {
     }
 
     // -------------------------------------------------------------------------
-    // BRANCH D: Standard Stage Movement (Raw / Polish / RFD / Reject / RTO)
+    // BRANCH 6: Standard Stage Movement (Raw / Polish / RFD / Reject / RTO)
     // -------------------------------------------------------------------------
     const qty = Number(body.quantity);
     if (!body.variantId || !Number.isInteger(qty) || qty < 1) {

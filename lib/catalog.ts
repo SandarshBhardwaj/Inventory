@@ -30,6 +30,8 @@ export type CatalogVariant = {
   cleanSku: string | null;
   /** Short, URL-safe code encoded into QR/barcodes */
   scanCode: string;
+  /** Fallback auto code (e.g. P001-V1) so old printed tags still resolve even after SKU is added/changed */
+  fallbackCode: string;
   hasRealSku: boolean;
   label: string;
   finish: string;
@@ -46,8 +48,34 @@ export type CatalogProduct = {
   finish: string;
   material: string;
   hasShade: boolean;
+  isCustom?: boolean;
   image: string | null;
   variants: CatalogVariant[];
+};
+
+export type VariantOverride = {
+  sku?: string;
+  label?: string;
+  finish?: string;
+  image?: string;
+};
+
+export type CustomProductInput = {
+  handle: string;
+  shortCode: string;
+  title: string;
+  vendor?: string;
+  finish: string;
+  material: string;
+  image?: string | null;
+  createdAt?: string;
+  variants: {
+    id: string;
+    sku: string | null;
+    label: string;
+    finish?: string;
+    image?: string | null;
+  }[];
 };
 
 export type StageKey = "raw" | "polish" | "rfd" | "reject" | "rto";
@@ -91,8 +119,8 @@ export type POStatus = "Pending" | "Partial Fulfilled" | "Received";
 export type PurchaseOrder = {
   id: string;
   poNumber: string;
-  orderDate: string; // YYYY-MM-DD
-  receivedDate?: string; // YYYY-MM-DD
+  orderDate: string;
+  receivedDate?: string;
   category: POCategory;
   productHandle: string;
   itemName: string;
@@ -263,7 +291,7 @@ function inferVariantFinish(
   return productFinish;
 }
 
-const catalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
+const staticCatalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
   (product, idx) => {
     const shortCode = `P${String(idx + 1).padStart(3, "0")}`;
     const finish = inferFinishFromText(product.descriptionHtml || "", product.title);
@@ -274,7 +302,8 @@ const catalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
 
     const variants: CatalogVariant[] = (product.variants || []).map((v, vIdx) => {
       const cleanSku = cleanSkuValue(v.sku);
-      const scanCode = cleanSku || `${shortCode}-V${vIdx + 1}`;
+      const fallbackCode = `${shortCode}-V${vIdx + 1}`;
+      const scanCode = cleanSku || fallbackCode;
       const label = inferVariantLabel(v, product, vIdx, cleanSku);
       const variantFinish = inferVariantFinish(label, cleanSku, finish);
 
@@ -284,6 +313,7 @@ const catalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
         sku: v.sku,
         cleanSku,
         scanCode,
+        fallbackCode,
         hasRealSku: Boolean(cleanSku),
         label,
         finish: variantFinish,
@@ -301,6 +331,7 @@ const catalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
       finish,
       material,
       hasShade,
+      isCustom: false,
       image: product.image || variants[0]?.image || null,
       variants,
     };
@@ -308,7 +339,99 @@ const catalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
 );
 
 export function getAllProducts(): CatalogProduct[] {
-  return catalogList;
+  return staticCatalogList;
+}
+
+/**
+ * Merges static Shopify catalog with runtime custom products and SKU/variant overrides.
+ */
+export function buildMergedCatalog(
+  customProducts: CustomProductInput[] = [],
+  variantOverrides: Record<string, VariantOverride> = {}
+): CatalogProduct[] {
+  const mergedStatic = staticCatalogList.map((product) => {
+    const updatedVariants = product.variants.map((variant) => {
+      const ov = variantOverrides[variant.id];
+      if (!ov) return variant;
+
+      const hasSkuKey = Object.prototype.hasOwnProperty.call(ov, "sku");
+      const nextCleanSku = hasSkuKey
+        ? cleanSkuValue(ov.sku)
+        : variant.cleanSku;
+      const nextScanCode = nextCleanSku || variant.fallbackCode;
+      const nextLabel = ov.label?.trim() || variant.label;
+      const nextFinish = ov.finish?.trim() || variant.finish;
+      const nextImage = ov.image?.trim() || variant.image;
+
+      return {
+        ...variant,
+        sku: nextCleanSku,
+        cleanSku: nextCleanSku,
+        scanCode: nextScanCode,
+        hasRealSku: Boolean(nextCleanSku),
+        label: nextLabel,
+        finish: nextFinish,
+        image: nextImage,
+      };
+    });
+
+    return {
+      ...product,
+      variants: updatedVariants,
+    };
+  });
+
+  const mappedCustom: CatalogProduct[] = customProducts.map((cp, idx) => {
+    const index = staticCatalogList.length + idx + 1;
+    const shortCode = cp.shortCode || `P${String(index).padStart(3, "0")}`;
+    const finish = cp.finish?.trim() || "Standard Finish";
+    const material = cp.material?.trim() || "Handcrafted";
+    const hasShade = /lamp|pendant|shade|sconce|light/i.test(cp.title);
+
+    const variants: CatalogVariant[] = (cp.variants || []).map((v, vIdx) => {
+      const ov = variantOverrides[v.id];
+      const rawSku =
+        ov && Object.prototype.hasOwnProperty.call(ov, "sku")
+          ? ov.sku
+          : v.sku;
+      const cleanSku = cleanSkuValue(rawSku);
+      const fallbackCode = `${shortCode}-V${vIdx + 1}`;
+      const scanCode = cleanSku || fallbackCode;
+      const label = ov?.label?.trim() || v.label?.trim() || (cp.variants.length === 1 ? "Standard" : `Variant ${vIdx + 1}`);
+      const variantFinish = ov?.finish?.trim() || v.finish?.trim() || finish;
+      const image = ov?.image?.trim() || v.image || cp.image || null;
+
+      return {
+        id: v.id,
+        productHandle: cp.handle,
+        sku: cleanSku,
+        cleanSku,
+        scanCode,
+        fallbackCode,
+        hasRealSku: Boolean(cleanSku),
+        label,
+        finish: variantFinish,
+        image,
+        initialStock: 0,
+      };
+    });
+
+    return {
+      index,
+      shortCode,
+      handle: cp.handle,
+      title: cp.title,
+      vendor: cp.vendor || "MÂZIA",
+      finish,
+      material,
+      hasShade,
+      isCustom: true,
+      image: cp.image || variants[0]?.image || null,
+      variants,
+    };
+  });
+
+  return [...mappedCustom, ...mergedStatic];
 }
 
 export type LookupMatch = {
@@ -340,16 +463,20 @@ export function extractCodeFromScan(rawInput: string): string {
   return trimmed.replace(/^\/?(?:p|scanner)\//i, "").trim();
 }
 
-export function lookupCatalogByCode(rawCode: string): LookupMatch | null {
+export function lookupInCatalog(
+  products: CatalogProduct[],
+  rawCode: string
+): LookupMatch | null {
   const normalized = extractCodeFromScan(rawCode).replace(/^'+/, "").toLowerCase();
   if (!normalized) return null;
 
-  for (const product of catalogList) {
+  for (const product of products) {
     for (const variant of product.variants) {
       const candidates = [
         variant.scanCode,
         variant.cleanSku,
         variant.sku,
+        variant.fallbackCode,
         variant.id,
       ]
         .filter(Boolean)
@@ -361,7 +488,7 @@ export function lookupCatalogByCode(rawCode: string): LookupMatch | null {
     }
   }
 
-  for (const product of catalogList) {
+  for (const product of products) {
     const parentCandidates = [
       product.shortCode,
       product.handle,
@@ -378,6 +505,10 @@ export function lookupCatalogByCode(rawCode: string): LookupMatch | null {
   }
 
   return null;
+}
+
+export function lookupCatalogByCode(rawCode: string): LookupMatch | null {
+  return lookupInCatalog(staticCatalogList, rawCode);
 }
 
 export function normalizeVariantInventory(

@@ -83,12 +83,18 @@ function MiniBarcodeGraphic({ value }: { value: string }) {
 
 export default function BarcodeStudio({
   products,
+  initialSelectedIds = [],
+  initialOpenPreview = false,
+  onConsumeInitialSelection,
 }: {
   products: CatalogProduct[];
+  initialSelectedIds?: string[];
+  initialOpenPreview?: boolean;
+  onConsumeInitialSelection?: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
-  const [showPreview, setShowPreview] = useState(false);
+  const [selected, setSelected] = useState<string[]>(initialSelectedIds);
+  const [showPreview, setShowPreview] = useState(initialOpenPreview);
   const [baseUrl, setBaseUrl] = useState("");
   const [format, setFormat] = useState<LabelFormat>("qr");
   const [stickerSize, setStickerSize] = useState<StickerSize>("50x25");
@@ -97,6 +103,16 @@ export default function BarcodeStudio({
   useEffect(() => {
     setBaseUrl(window.location.origin.replace(/\/+$/, ""));
   }, []);
+
+  useEffect(() => {
+    if (initialSelectedIds.length > 0) {
+      setSelected(initialSelectedIds);
+      if (initialOpenPreview) {
+        setShowPreview(true);
+      }
+      onConsumeInitialSelection?.();
+    }
+  }, [initialSelectedIds, initialOpenPreview, onConsumeInitialSelection]);
 
   // Lock body scroll when preview modal is open
   useEffect(() => {
@@ -195,11 +211,11 @@ export default function BarcodeStudio({
 
       <div className="barcode-stats">
         <div>
-          <span>SHOPIFY SKUS</span>
+          <span>ASSIGNED SKUS</span>
           <strong>{readyCount}</strong>
         </div>
         <div>
-          <span>AUTO CODES</span>
+          <span>NO SKU (AUTO TAGS)</span>
           <strong>{autoCodeCount}</strong>
         </div>
         <div>
@@ -279,7 +295,7 @@ export default function BarcodeStudio({
               checked={onlyRealSkus}
               onChange={(e) => setOnlyRealSkus(e.target.checked)}
             />
-            <span>Shopify SKUs only</span>
+            <span>Assigned SKUs only</span>
           </label>
 
           <button
@@ -379,7 +395,7 @@ export default function BarcodeStudio({
                         v.hasRealSku ? "ready" : "auto-code"
                       }`}
                     >
-                      {v.hasRealSku ? "SKU" : "AUTO"}
+                      {v.hasRealSku ? "SKU" : "NO SKU"}
                     </span>
                   </label>
                 );
@@ -389,7 +405,7 @@ export default function BarcodeStudio({
         ))}
       </div>
 
-      {/* ALWAYS-ACCESSIBLE FLOATING PREVIEW BAR (NO SCROLLING NEEDED) */}
+      {/* ALWAYS-ACCESSIBLE FLOATING PREVIEW BAR */}
       {selected.length > 0 && !showPreview && (
         <div className="barcode-floating-bar">
           <div className="floating-bar-info">

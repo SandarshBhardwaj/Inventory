@@ -4,11 +4,14 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   ALL_STAGES,
-  lookupCatalogByCode,
+  buildMergedCatalog,
+  lookupInCatalog,
+  type CustomProductInput,
   type InventoryMovement,
   type PurchaseOrder,
   type StageKey,
   type VariantInventory,
+  type VariantOverride,
 } from "../../../lib/catalog";
 import {
   createPurchaseOrders,
@@ -239,7 +242,20 @@ function ProductLandingContent() {
   const rawCode = decodeURIComponent(String(params.code || "")).trim();
   const initialStageParam = (searchParams.get("stage") || "").toLowerCase() as StageKey;
 
-  const match = useMemo(() => lookupCatalogByCode(rawCode), [rawCode]);
+  const [customProducts, setCustomProducts] = useState<CustomProductInput[]>([]);
+  const [variantOverrides, setVariantOverrides] = useState<
+    Record<string, VariantOverride>
+  >({});
+
+  const mergedCatalog = useMemo(
+    () => buildMergedCatalog(customProducts, variantOverrides),
+    [customProducts, variantOverrides]
+  );
+
+  const match = useMemo(
+    () => lookupInCatalog(mergedCatalog, rawCode),
+    [mergedCatalog, rawCode]
+  );
   const product = match?.product || null;
 
   const [selectedVariantId, setSelectedVariantId] = useState<string>("");
@@ -289,6 +305,8 @@ function ProductLandingContent() {
       setStockMap(snap.stock);
       setMovements(snap.movements);
       setPurchaseOrders(snap.purchaseOrders || []);
+      setCustomProducts(snap.customProducts || []);
+      setVariantOverrides(snap.variantOverrides || {});
       setStorageMode(snap.mode);
       setLoading(false);
     });

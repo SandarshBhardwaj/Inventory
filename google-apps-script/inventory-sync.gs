@@ -220,6 +220,11 @@ function doPost(e) {
 
   const now = new Date().toISOString();
 
+  if (payload.action === "add_product" || payload.action === "update_variant_sku") {
+    syncCatalogState(ss, payload, now);
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  }
+
   if (payload.action === "create_po") {
     const pos = payload.purchaseOrders || [];
     const mvs = payload.movements || [];
@@ -262,4 +267,48 @@ function doPost(e) {
   return ContentService
     .createTextOutput(JSON.stringify({ ok: true }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+
+// Optional Catalog Sync Helpers (Custom_Products & Variant_Overrides)
+function syncCatalogState(ss, payload, now) {
+  if (payload.action === "add_product" && payload.customProduct) {
+    const cpSheet = getOrCreateSheet(ss, "Custom_Products", [
+      "Handle", "Short Code", "Title", "Finish", "Material", "Image", "Variants JSON", "Updated At"
+    ]);
+    const cp = payload.customProduct;
+    cpSheet.appendRow([
+      cp.handle,
+      cp.shortCode,
+      cp.title,
+      cp.finish,
+      cp.material,
+      cp.image || "",
+      JSON.stringify(cp.variants || []),
+      now,
+    ]);
+  }
+  if (payload.action === "update_variant_sku" && payload.variantId) {
+    const ovSheet = getOrCreateSheet(ss, "Variant_Overrides", [
+      "Variant ID", "SKU", "Label", "Finish", "Updated At"
+    ]);
+    const ov = payload.override || {};
+    const data = ovSheet.getDataRange().getValues();
+    let found = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]) === String(payload.variantId)) {
+        found = i + 1;
+        break;
+      }
+    }
+    const row = [
+      String(payload.variantId),
+      ov.sku || "",
+      ov.label || "",
+      ov.finish || "",
+      now,
+    ];
+    if (found > 0) ovSheet.getRange(found, 1, 1, row.length).setValues([row]);
+    else ovSheet.appendRow(row);
+  }
 }

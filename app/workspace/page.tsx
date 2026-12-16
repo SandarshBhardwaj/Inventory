@@ -3,15 +3,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  getAllProducts,
+  buildMergedCatalog,
   type CatalogProduct,
   type CatalogVariant,
+  type CustomProductInput,
   type InventoryMovement,
   type PurchaseOrder,
   type StageKey,
   type VariantInventory,
+  type VariantOverride,
 } from "../../lib/catalog";
 import {
+  addCustomProduct,
+  CUSTOM_PRODUCTS_CACHE_KEY,
   fetchInventorySnapshot,
   INVENTORY_CHANNEL_NAME,
   MOVEMENTS_CACHE_KEY,
@@ -19,6 +23,8 @@ import {
   readLocalInventoryCache,
   resolveVariantStock,
   STOCK_CACHE_KEY,
+  updateVariantSku,
+  VARIANT_OVERRIDES_CACHE_KEY,
   type LiveSyncMessage,
 } from "../../lib/inventoryClient";
 import BarcodeStudio from "./BarcodeStudio";
@@ -38,6 +44,13 @@ type StageCardConfig = {
   subtitle: string;
 };
 
+type DraftVariantRow = {
+  id: string;
+  label: string;
+  sku: string;
+  image: string;
+};
+
 const STAGE_CARDS: StageCardConfig[] = [
   { key: "raw", title: "RAW STOCK", subtitle: "Workshop unfinished" },
   { key: "polish", title: "POLISH STOCK", subtitle: "In polishing & finishing" },
@@ -45,8 +58,6 @@ const STAGE_CARDS: StageCardConfig[] = [
   { key: "reject", title: "REJECT STOCK", subtitle: "Defective / rejected" },
   { key: "rto", title: "RTO STOCK", subtitle: "Return to origin · QC" },
 ];
-
-const products = getAllProducts();
 
 const sections = [
   { id: "overview", label: "Overview", mobileLabel: "Overview", icon: "◫" },
@@ -63,17 +74,35 @@ export default function Workspace() {
 
   const [active, setActive] = useState("overview");
   const [search, setSearch] = useState("");
-  const [selectedProduct, setSelectedProduct] = useState<CatalogProduct | null>(
-    null
-  );
+  const [selectedProductHandle, setSelectedProductHandle] = useState<
+    string | null
+  >(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
     null
   );
+
+  // Runtime catalog extensions (added products & added/edited SKUs)
+  const [customProducts, setCustomProducts] = useState<CustomProductInput[]>([]);
+  const [variantOverrides, setVariantOverrides] = useState<
+    Record<string, VariantOverride>
+  >({});
+
+  const products = useMemo(
+    () => buildMergedCatalog(customProducts, variantOverrides),
+    [customProducts, variantOverrides]
+  );
+
+  const selectedProduct = useMemo(() => {
+    if (!selectedProductHandle) return null;
+    return products.find((p) => p.handle === selectedProductHandle) || null;
+  }, [products, selectedProductHandle]);
+
   const [stockMap, setStockMap] = useState<Record<string, VariantInventory>>({});
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [syncMode, setSyncMode] = useState<string>("loading");
 
+  // Overview stage drill-down
   const [activeStageDrill, setActiveStageDrill] = useState<StageKey | null>(
     null
   );
@@ -83,9 +112,42 @@ export default function Workspace() {
     Record<string, number>
   >({});
 
+  // Products & Stock: SKU filter + local filter
+  const [skuFilter, setSkuFilter] = useState<"all" | "no-sku" | "has-sku">(
+    "all"
+  );
+  const [catalogFilterQuery, setCatalogFilterQuery] = useState("");
+
+  // Inline Edit / Add SKU state inside Product Detail modal
+  const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
+  const [editSkuValue, setEditSkuValue] = useState("");
+  const [editLabelValue, setEditLabelValue] = useState("");
+  const [editFinishValue, setEditFinishValue] = useState("");
+  const [skuEditSaving, setSkuEditSaving] = useState(false);
+  const [skuEditFeedback, setSkuEditFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // Add New Product Modal state
+  const [showAddProductModal, setShowAddProductModal] = useState(false);
+  const [newProdTitle, setNewProdTitle] = useState("");
+  const [newProdFinish, setNewProdFinish] = useState("Natural");
+  const [newProdMaterial, setNewProdMaterial] = useState("Mango Wood");
+  const [newProdImage, setNewProdImage] = useState("");
+  const [newProdVariants, setNewProdVariants] = useState<DraftVariantRow[]>([
+    { id: "dv_1", label: "Standard", sku: "", image: "" },
+  ]);
+  const [addingProduct, setAddingProduct] = useState(false);
+  const [addProductError, setAddProductError] = useState("");
+
+  // Pre-selected labels when jumping to Barcode & QR Studio via "Create QR"
+  const [studioPreselectIds, setStudioPreselectIds] = useState<string[]>([]);
+  const [studioOpenPreview, setStudioOpenPreview] = useState(false);
+
   const drillPanelRef = useRef<HTMLDivElement>(null);
 
-  // Auth gate: prevent jumping from scanner/QR directly into admin dashboard without signing in on /
+  // Auth gate
   useEffect(() => {
     try {
       const rawSession = sessionStorage.getItem("mazia_staff_session");
@@ -141,6 +203,8 @@ export default function Workspace() {
     });
     setMovements(snap.movements);
     setPurchaseOrders(snap.purchaseOrders || []);
+    setCustomProducts(snap.customProducts || []);
+    setVariantOverrides(snap.variantOverrides || {});
     setSyncMode(snap.mode);
   }, [markVariantUpdated]);
 
@@ -159,6 +223,12 @@ export default function Workspace() {
             if (event.data.purchaseOrders) {
               setPurchaseOrders(event.data.purchaseOrders);
             }
+            if (event.data.customProducts) {
+              setCustomProducts(event.data.customProducts);
+            }
+            if (event.data.variantOverrides) {
+              setVariantOverrides(event.data.variantOverrides);
+            }
             if (event.data.variantId) {
               markVariantUpdated(event.data.variantId);
             }
@@ -173,12 +243,16 @@ export default function Workspace() {
       if (
         e.key === STOCK_CACHE_KEY ||
         e.key === MOVEMENTS_CACHE_KEY ||
-        e.key === PO_CACHE_KEY
+        e.key === PO_CACHE_KEY ||
+        e.key === CUSTOM_PRODUCTS_CACHE_KEY ||
+        e.key === VARIANT_OVERRIDES_CACHE_KEY
       ) {
         const snap = readLocalInventoryCache();
         setStockMap(snap.stock);
         setMovements(snap.movements);
         setPurchaseOrders(snap.purchaseOrders || []);
+        setCustomProducts(snap.customProducts || []);
+        setVariantOverrides(snap.variantOverrides || {});
       }
     }
 
@@ -243,9 +317,15 @@ export default function Workspace() {
       });
     });
 
+    const productsMissingSku = products.filter((p) =>
+      p.variants.some((v) => !v.hasRealSku)
+    ).length;
+
     return {
       totalVariants,
       readySkus,
+      productsMissingSku,
+      productsWithSku: products.length - productsMissingSku,
       byStage: {
         raw: rawTotal,
         polish: polishTotal,
@@ -255,7 +335,29 @@ export default function Workspace() {
       } as Record<StageKey, number>,
       skuCounts,
     };
-  }, [stockMap]);
+  }, [products, stockMap]);
+
+  const filteredCatalogProducts = useMemo(() => {
+    const q = catalogFilterQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      const hasMissingSku = p.variants.some((v) => !v.hasRealSku);
+      if (skuFilter === "no-sku" && !hasMissingSku) return false;
+      if (skuFilter === "has-sku" && hasMissingSku) return false;
+
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.shortCode.toLowerCase().includes(q) ||
+        p.finish.toLowerCase().includes(q) ||
+        p.material.toLowerCase().includes(q) ||
+        p.variants.some(
+          (v) =>
+            v.scanCode.toLowerCase().includes(q) ||
+            v.label.toLowerCase().includes(q)
+        )
+      );
+    });
+  }, [products, skuFilter, catalogFilterQuery]);
 
   function handleStageCardClick(stageKey: StageKey) {
     if (activeStageDrill === stageKey) {
@@ -307,7 +409,7 @@ export default function Workspace() {
 
     rows.sort((a, b) => b.stageQty - a.stageQty);
     return rows;
-  }, [activeStageDrill, drillSearch, drillOnlyInStock, stockMap]);
+  }, [activeStageDrill, drillSearch, drillOnlyInStock, products, stockMap]);
 
   const searchResults = useMemo((): SearchResult[] => {
     const query = search.trim().toLowerCase();
@@ -339,7 +441,7 @@ export default function Workspace() {
           results.push({
             product,
             variant,
-            matchType: variant.hasRealSku ? "SKU" : "AUTO",
+            matchType: variant.hasRealSku ? "SKU" : "NO SKU",
             matchedValue: variant.scanCode,
           });
         }
@@ -347,21 +449,171 @@ export default function Workspace() {
     });
 
     return results.slice(0, 12);
-  }, [search]);
+  }, [products, search]);
 
   function navigate(section: string) {
     setActive(section);
-    setSelectedProduct(null);
+    setSelectedProductHandle(null);
     setSelectedVariantId(null);
+    setEditingVariantId(null);
+    setSkuEditFeedback(null);
     setSearch("");
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   }
 
   function openSearchResult(result: SearchResult) {
     setActive("products");
-    setSelectedProduct(result.product);
+    setSelectedProductHandle(result.product.handle);
     setSelectedVariantId(result.variant?.id ?? null);
+    setEditingVariantId(null);
+    setSkuEditFeedback(null);
     setSearch("");
+  }
+
+  // Jump directly to Barcode & QR Studio with specific variant(s) selected & preview open
+  function openCreateQrForVariants(variantIds: string[]) {
+    setSelectedProductHandle(null);
+    setSelectedVariantId(null);
+    setEditingVariantId(null);
+    setStudioPreselectIds(variantIds.map((vid) => `variant:${vid}`));
+    setStudioOpenPreview(true);
+    setActive("barcodes");
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }
+
+  function startEditingVariant(v: CatalogVariant) {
+    setEditingVariantId(v.id);
+    setEditSkuValue(v.cleanSku || "");
+    setEditLabelValue(v.label);
+    setEditFinishValue(v.finish);
+    setSkuEditFeedback(null);
+  }
+
+  async function handleSaveVariantSku(
+    variant: CatalogVariant,
+    alsoCreateQr: boolean
+  ) {
+    if (skuEditSaving) return;
+    setSkuEditSaving(true);
+    setSkuEditFeedback(null);
+
+    const res = await updateVariantSku({
+      variantId: variant.id,
+      sku: editSkuValue.trim(),
+      label: editLabelValue.trim(),
+      finish: editFinishValue.trim(),
+    });
+
+    setSkuEditSaving(false);
+
+    if (!res.ok) {
+      setSkuEditFeedback({
+        type: "error",
+        text: res.error || "Could not save SKU.",
+      });
+      return;
+    }
+
+    if (res.customProducts) setCustomProducts(res.customProducts);
+    if (res.variantOverrides) setVariantOverrides(res.variantOverrides);
+    setEditingVariantId(null);
+
+    if (alsoCreateQr) {
+      openCreateQrForVariants([variant.id]);
+      return;
+    }
+
+    setSkuEditFeedback({
+      type: "success",
+      text: editSkuValue.trim()
+        ? `Updated SKU to ${editSkuValue.trim()}.`
+        : "Cleared custom SKU (using auto short code).",
+    });
+  }
+
+  // Add New Product handlers
+  function openAddProductModal() {
+    setNewProdTitle("");
+    setNewProdFinish("Natural");
+    setNewProdMaterial("Mango Wood");
+    setNewProdImage("");
+    setNewProdVariants([
+      { id: `dv_${Date.now()}`, label: "Standard", sku: "", image: "" },
+    ]);
+    setAddProductError("");
+    setShowAddProductModal(true);
+  }
+
+  function addDraftVariantRow() {
+    setNewProdVariants((prev) => [
+      ...prev,
+      {
+        id: `dv_${Date.now()}_${prev.length + 1}`,
+        label: `Variant ${prev.length + 1}`,
+        sku: "",
+        image: "",
+      },
+    ]);
+  }
+
+  function updateDraftVariantRow(
+    id: string,
+    field: keyof DraftVariantRow,
+    value: string
+  ) {
+    setNewProdVariants((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
+    );
+  }
+
+  function removeDraftVariantRow(id: string) {
+    setNewProdVariants((prev) =>
+      prev.length > 1 ? prev.filter((r) => r.id !== id) : prev
+    );
+  }
+
+  async function handleCreateProduct(alsoCreateQr: boolean) {
+    if (addingProduct) return;
+    setAddProductError("");
+
+    if (!newProdTitle.trim()) {
+      setAddProductError("Please enter a product name.");
+      return;
+    }
+
+    setAddingProduct(true);
+    const res = await addCustomProduct({
+      title: newProdTitle.trim(),
+      finish: newProdFinish.trim() || "Standard Finish",
+      material: newProdMaterial.trim() || "Handcrafted",
+      image: newProdImage.trim() || undefined,
+      variants: newProdVariants.map((v, idx) => ({
+        sku: v.sku.trim() || undefined,
+        label:
+          v.label.trim() ||
+          (newProdVariants.length === 1 ? "Standard" : `Variant ${idx + 1}`),
+        finish: newProdFinish.trim() || undefined,
+        image: v.image.trim() || newProdImage.trim() || undefined,
+      })),
+    });
+    setAddingProduct(false);
+
+    if (!res.ok || !res.product) {
+      setAddProductError(res.error || "Could not create product.");
+      return;
+    }
+
+    if (res.customProducts) setCustomProducts(res.customProducts);
+    if (res.variantOverrides) setVariantOverrides(res.variantOverrides);
+    setShowAddProductModal(false);
+
+    if (alsoCreateQr) {
+      openCreateQrForVariants(res.product.variants.map((v) => v.id));
+    } else {
+      setActive("products");
+      setSkuFilter("all");
+      setSelectedProductHandle(res.product.handle);
+    }
   }
 
   function exportActivityCsv() {
@@ -635,7 +887,7 @@ export default function Workspace() {
               </span>
             </div>
 
-            {/* 5 CLICKABLE STAGE KPI BUTTONS: RAW / POLISH / RFD / REJECT / RTO */}
+            {/* 5 CLICKABLE STAGE KPI BUTTONS */}
             <div
               className="overview-cards five-stage-cards"
               role="group"
@@ -828,10 +1080,10 @@ export default function Workspace() {
             <div className="workspace-panel">
               <div>
                 <span className="panel-eyebrow">QUICK WORKFLOW</span>
-                <h2>Create Inward POs or print compact QR labels.</h2>
+                <h2>Create Inward POs, add SKUs, or print compact QR tags.</h2>
                 <p>
-                  Place bulk vendor purchase orders to bring Raw inventory in,
-                  or generate minimal QR labels for phone scanning.
+                  Place vendor POs to bring Raw inventory in, assign missing
+                  SKUs on existing products, or generate compact QR labels.
                 </p>
               </div>
 
@@ -844,9 +1096,12 @@ export default function Workspace() {
                 </button>
                 <button
                   className="secondary-action"
-                  onClick={() => navigate("barcodes")}
+                  onClick={() => {
+                    navigate("products");
+                    setSkuFilter("no-sku");
+                  }}
                 >
-                  Open Label Studio
+                  View No-SKU Products ({totals.productsMissingSku})
                 </button>
               </div>
             </div>
@@ -871,19 +1126,61 @@ export default function Workspace() {
           <div className="catalogue">
             <div className="catalogue-intro">
               <div>
-                <span className="panel-eyebrow">LIVE STAGE INVENTORY</span>
+                <span className="panel-eyebrow">PRODUCT &amp; SKU MANAGER</span>
                 <h2>All products.</h2>
                 <p>
-                  Tap any product to inspect per-SKU Raw, Polish, RFD, Reject,
-                  and RTO stock or open its mobile landing page.
+                  Add new products, assign or edit SKUs on existing items, and
+                  generate compact QR tags.
                 </p>
               </div>
 
-              <span className="catalogue-count">
-                {products.length} PRODUCTS
-              </span>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="primary-action"
+                  onClick={openAddProductModal}
+                >
+                  + Add Product
+                </button>
+              </div>
             </div>
 
+            {/* FILTER TOOLBAR: ALL / NO SKU / HAS SKU + INLINE SEARCH */}
+            <div className="products-filter-bar">
+              <div className="po-filter-pills">
+                <button
+                  type="button"
+                  className={skuFilter === "all" ? "active" : ""}
+                  onClick={() => setSkuFilter("all")}
+                >
+                  All Products ({products.length})
+                </button>
+                <button
+                  type="button"
+                  className={skuFilter === "no-sku" ? "active" : ""}
+                  onClick={() => setSkuFilter("no-sku")}
+                >
+                  No SKU ({totals.productsMissingSku})
+                </button>
+                <button
+                  type="button"
+                  className={skuFilter === "has-sku" ? "active" : ""}
+                  onClick={() => setSkuFilter("has-sku")}
+                >
+                  Has SKU ({totals.productsWithSku})
+                </button>
+              </div>
+
+              <input
+                type="search"
+                className="po-table-search"
+                placeholder="Filter products, SKU, finish..."
+                value={catalogFilterQuery}
+                onChange={(e) => setCatalogFilterQuery(e.target.value)}
+              />
+            </div>
+
+            {/* PRODUCT DETAIL FULLSCREEN VIEW (WITH ADD / EDIT SKU + CREATE QR) */}
             {selectedProduct && (
               <div className="product-detail">
                 <div className="detail-heading">
@@ -891,25 +1188,54 @@ export default function Workspace() {
                     <span className="panel-eyebrow">
                       {selectedProduct.shortCode} ·{" "}
                       {selectedProduct.material.toUpperCase()}
+                      {selectedProduct.isCustom ? " · CUSTOM PRODUCT" : ""}
                     </span>
                     <h2>{selectedProduct.title}</h2>
                     <p>Default Finish: {selectedProduct.finish}</p>
                   </div>
 
-                  <button
-                    className="detail-close"
-                    onClick={() => {
-                      setSelectedProduct(null);
-                      setSelectedVariantId(null);
-                    }}
-                  >
-                    Close ×
-                  </button>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="primary-action"
+                      onClick={() =>
+                        openCreateQrForVariants(
+                          selectedProduct.variants.map((v) => v.id)
+                        )
+                      }
+                    >
+                      Create QR ({selectedProduct.variants.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="detail-close"
+                      onClick={() => {
+                        setSelectedProductHandle(null);
+                        setSelectedVariantId(null);
+                        setEditingVariantId(null);
+                        setSkuEditFeedback(null);
+                      }}
+                    >
+                      Close ×
+                    </button>
+                  </div>
                 </div>
+
+                {skuEditFeedback && (
+                  <p
+                    className={`po-banner ${skuEditFeedback.type}`}
+                    style={{ marginBottom: 14 }}
+                    role="status"
+                  >
+                    {skuEditFeedback.text}
+                  </p>
+                )}
 
                 <div className="variant-list">
                   {selectedProduct.variants.map((variant) => {
                     const inv = resolveVariantStock(stockMap, variant);
+                    const isEditing = editingVariantId === variant.id;
+
                     return (
                       <div
                         className={`variant-row ${
@@ -918,55 +1244,205 @@ export default function Workspace() {
                             : ""
                         }`}
                         key={variant.id}
+                        style={{
+                          flexDirection: "column",
+                          alignItems: "stretch",
+                          gap: 12,
+                        }}
                       >
-                        <div className="variant-row-top">
-                          <div className="variant-image">
-                            {variant.image ? (
-                              <img
-                                src={variant.image}
-                                alt={variant.label}
-                                loading="lazy"
-                              />
-                            ) : (
-                              <span>—</span>
-                            )}
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 12,
+                            flexWrap: "wrap",
+                          }}
+                        >
+                          <div className="variant-row-top">
+                            <div className="variant-image">
+                              {variant.image ? (
+                                <img
+                                  src={variant.image}
+                                  alt={variant.label}
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <span>—</span>
+                              )}
+                            </div>
+
+                            <div className="variant-info">
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 8,
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                <strong>{variant.label}</strong>
+                                <span
+                                  className={`sku-status ${
+                                    variant.hasRealSku ? "ready" : "missing"
+                                  }`}
+                                >
+                                  {variant.hasRealSku
+                                    ? `SKU: ${variant.cleanSku}`
+                                    : `NO SKU · Tag ${variant.scanCode}`}
+                                </span>
+                              </div>
+                              <span>Finish: {variant.finish}</span>
+                            </div>
                           </div>
 
-                          <div className="variant-info">
-                            <strong>{variant.label}</strong>
-                            <span>SKU: {variant.scanCode}</span>
-                            <span>Finish: {variant.finish}</span>
+                          <div className="variant-row-bottom">
+                            <div className="stage-pill-group">
+                              <span className="stage-pill stage-raw">
+                                Raw: {inv.raw}
+                              </span>
+                              <span className="stage-pill stage-polish">
+                                Polish: {inv.polish}
+                              </span>
+                              <span className="stage-pill stage-rfd">
+                                RFD: {inv.rfd}
+                              </span>
+                              <span className="stage-pill stage-reject">
+                                Reject: {inv.reject}
+                              </span>
+                              <span className="stage-pill stage-rto">
+                                RTO: {inv.rto}
+                              </span>
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                gap: 7,
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              <button
+                                type="button"
+                                className="secondary-action"
+                                style={{ height: 36, padding: "0 12px" }}
+                                onClick={() =>
+                                  isEditing
+                                    ? setEditingVariantId(null)
+                                    : startEditingVariant(variant)
+                                }
+                              >
+                                {isEditing
+                                  ? "Cancel"
+                                  : variant.hasRealSku
+                                    ? "Edit SKU"
+                                    : "+ Add SKU"}
+                              </button>
+
+                              <button
+                                type="button"
+                                className="secondary-action"
+                                style={{
+                                  height: 36,
+                                  padding: "0 12px",
+                                  borderColor: "#758062",
+                                  color: "#3f4930",
+                                  fontWeight: 600,
+                                }}
+                                onClick={() =>
+                                  openCreateQrForVariants([variant.id])
+                                }
+                              >
+                                Create QR
+                              </button>
+
+                              <a
+                                className="open-landing-link"
+                                href={`/p/${encodeURIComponent(
+                                  variant.scanCode
+                                )}`}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                Update Stock
+                              </a>
+                            </div>
                           </div>
                         </div>
 
-                        <div className="variant-row-bottom">
-                          <div className="stage-pill-group">
-                            <span className="stage-pill stage-raw">
-                              Raw: {inv.raw}
-                            </span>
-                            <span className="stage-pill stage-polish">
-                              Polish: {inv.polish}
-                            </span>
-                            <span className="stage-pill stage-rfd">
-                              RFD: {inv.rfd}
-                            </span>
-                            <span className="stage-pill stage-reject">
-                              Reject: {inv.reject}
-                            </span>
-                            <span className="stage-pill stage-rto">
-                              RTO: {inv.rto}
-                            </span>
-                          </div>
+                        {/* INLINE ADD / EDIT SKU FORM */}
+                        {isEditing && (
+                          <div className="inline-sku-editor">
+                            <div className="po-row-3">
+                              <div className="po-field">
+                                <label>SKU CODE</label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. MZ-DC-01"
+                                  value={editSkuValue}
+                                  onChange={(e) =>
+                                    setEditSkuValue(e.target.value)
+                                  }
+                                />
+                              </div>
 
-                          <a
-                            className="open-landing-link"
-                            href={`/p/${encodeURIComponent(variant.scanCode)}`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            Update Stock
-                          </a>
-                        </div>
+                              <div className="po-field">
+                                <label>VARIANT LABEL</label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. Drum Shade / Natural"
+                                  value={editLabelValue}
+                                  onChange={(e) =>
+                                    setEditLabelValue(e.target.value)
+                                  }
+                                />
+                              </div>
+
+                              <div className="po-field">
+                                <label>FINISH</label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. Natural / Matte Black"
+                                  value={editFinishValue}
+                                  onChange={(e) =>
+                                    setEditFinishValue(e.target.value)
+                                  }
+                                />
+                              </div>
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "flex-end",
+                                gap: 8,
+                                marginTop: 10,
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              <button
+                                type="button"
+                                className="secondary-action"
+                                disabled={skuEditSaving}
+                                onClick={() =>
+                                  handleSaveVariantSku(variant, false)
+                                }
+                              >
+                                {skuEditSaving ? "Saving..." : "Save SKU"}
+                              </button>
+                              <button
+                                type="button"
+                                className="primary-action"
+                                disabled={skuEditSaving}
+                                onClick={() =>
+                                  handleSaveVariantSku(variant, true)
+                                }
+                              >
+                                Save &amp; Create QR
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -974,75 +1450,109 @@ export default function Workspace() {
               </div>
             )}
 
+            {/* PRODUCT GRID */}
             {!selectedProduct && (
-              <div className="product-grid">
-                {products.map((product) => {
-                  const pTotals = product.variants.reduce(
-                    (acc, v) => {
-                      const inv = resolveVariantStock(stockMap, v);
-                      return {
-                        raw: acc.raw + inv.raw,
-                        polish: acc.polish + inv.polish,
-                        rfd: acc.rfd + inv.rfd,
-                        reject: acc.reject + inv.reject,
-                        rto: acc.rto + inv.rto,
-                      };
-                    },
-                    { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 }
-                  );
+              <>
+                {filteredCatalogProducts.length === 0 ? (
+                  <div className="empty-catalogue">
+                    <h3>No products match this filter.</h3>
+                    <p>
+                      Try switching between All Products, No SKU, and Has SKU,
+                      or clearing your search filter.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="product-grid">
+                    {filteredCatalogProducts.map((product) => {
+                      const hasMissingSku = product.variants.some(
+                        (v) => !v.hasRealSku
+                      );
+                      const pTotals = product.variants.reduce(
+                        (acc, v) => {
+                          const inv = resolveVariantStock(stockMap, v);
+                          return {
+                            raw: acc.raw + inv.raw,
+                            polish: acc.polish + inv.polish,
+                            rfd: acc.rfd + inv.rfd,
+                            reject: acc.reject + inv.reject,
+                            rto: acc.rto + inv.rto,
+                          };
+                        },
+                        { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 }
+                      );
 
-                  return (
-                    <button
-                      key={product.handle}
-                      className="product-card"
-                      onClick={() => {
-                        setSelectedProduct(product);
-                        setSelectedVariantId(null);
-                      }}
-                    >
-                      <div className="product-card-image">
-                        {product.image ? (
-                          <img
-                            src={product.image}
-                            alt={product.title}
-                            loading="lazy"
-                          />
-                        ) : (
-                          <span>No image</span>
-                        )}
+                      return (
+                        <button
+                          key={product.handle}
+                          className="product-card"
+                          onClick={() => {
+                            setSelectedProductHandle(product.handle);
+                            setSelectedVariantId(null);
+                            setEditingVariantId(null);
+                            setSkuEditFeedback(null);
+                          }}
+                        >
+                          <div className="product-card-image">
+                            {product.image ? (
+                              <img
+                                src={product.image}
+                                alt={product.title}
+                                loading="lazy"
+                              />
+                            ) : (
+                              <span>No image</span>
+                            )}
 
-                        <span className="variant-count">
-                          {product.variants.length} SKU
-                          {product.variants.length > 1 ? "S" : ""}
-                        </span>
-                      </div>
+                            {hasMissingSku && (
+                              <span className="card-nosku-badge">NO SKU</span>
+                            )}
 
-                      <div className="product-card-info">
-                        <span className="product-vendor">
-                          {product.shortCode} · {product.finish}
-                        </span>
+                            <span className="variant-count">
+                              {product.variants.length} SKU
+                              {product.variants.length > 1 ? "S" : ""}
+                            </span>
+                          </div>
 
-                        <h3>{product.title}</h3>
+                          <div className="product-card-info">
+                            <span className="product-vendor">
+                              {product.shortCode} · {product.finish}
+                            </span>
 
-                        <div className="product-card-footer">
-                          <span>
-                            R:{pTotals.raw} · P:{pTotals.polish} · RFD:
-                            {pTotals.rfd}
-                            {pTotals.rto > 0 ? ` · RTO:${pTotals.rto}` : ""}
-                            {pTotals.reject > 0 ? ` · Rej:${pTotals.reject}` : ""}
-                          </span>
-                          <span>View</span>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                            <h3>{product.title}</h3>
+
+                            <div className="product-card-footer">
+                              <span>
+                                R:{pTotals.raw} · P:{pTotals.polish} · RFD:
+                                {pTotals.rfd}
+                                {pTotals.rto > 0 ? ` · RTO:${pTotals.rto}` : ""}
+                                {pTotals.reject > 0
+                                  ? ` · Rej:${pTotals.reject}`
+                                  : ""}
+                              </span>
+                              <span>Manage</span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
 
-        {active === "barcodes" && <BarcodeStudio products={products} />}
+        {active === "barcodes" && (
+          <BarcodeStudio
+            products={products}
+            initialSelectedIds={studioPreselectIds}
+            initialOpenPreview={studioOpenPreview}
+            onConsumeInitialSelection={() => {
+              setStudioPreselectIds([]);
+              setStudioOpenPreview(false);
+            }}
+          />
+        )}
 
         {active === "activity" && (
           <div className="activity-panel">
@@ -1151,6 +1661,214 @@ export default function Workspace() {
           </div>
         )}
       </section>
+
+      {/* ADD NEW PRODUCT MODAL */}
+      {showAddProductModal && (
+        <div
+          className="label-preview-modal"
+          role="dialog"
+          aria-modal="true"
+          style={{ padding: 16, overflowY: "auto" }}
+        >
+          <div className="add-product-dialog">
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: 12,
+                marginBottom: 16,
+              }}
+            >
+              <div>
+                <span className="panel-eyebrow">NEW CATALOG ITEM</span>
+                <h2 style={{ fontSize: 22, fontWeight: 500, marginTop: 4 }}>
+                  Add Product &amp; Create QR
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="drilldown-close-btn"
+                onClick={() => setShowAddProductModal(false)}
+              >
+                Close ×
+              </button>
+            </div>
+
+            <div className="po-row-2">
+              <div className="po-field">
+                <label>PRODUCT NAME *</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Kairo Sculpted Wood Table Lamp"
+                  value={newProdTitle}
+                  onChange={(e) => setNewProdTitle(e.target.value)}
+                />
+              </div>
+
+              <div className="po-field">
+                <label>FINISH</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Natural / Matte Black / Walnut"
+                  value={newProdFinish}
+                  onChange={(e) => setNewProdFinish(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="po-row-2">
+              <div className="po-field">
+                <label>MATERIAL</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Mango Wood / Travertine"
+                  value={newProdMaterial}
+                  onChange={(e) => setNewProdMaterial(e.target.value)}
+                />
+              </div>
+
+              <div className="po-field">
+                <label>PRODUCT IMAGE URL (OPTIONAL)</label>
+                <input
+                  type="url"
+                  placeholder="https://cdn.shopify.com/..."
+                  value={newProdImage}
+                  onChange={(e) => setNewProdImage(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div
+              style={{
+                marginTop: 14,
+                padding: 14,
+                borderRadius: 12,
+                background: "#f5f3eb",
+                border: "1px solid #e3e0d5",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: 10,
+                }}
+              >
+                <span className="panel-eyebrow">
+                  VARIANTS &amp; SKUS ({newProdVariants.length})
+                </span>
+                <button
+                  type="button"
+                  className="secondary-action"
+                  style={{ height: 32, padding: "0 10px", fontSize: 11 }}
+                  onClick={addDraftVariantRow}
+                >
+                  + Add Variant
+                </button>
+              </div>
+
+              <div style={{ display: "grid", gap: 10 }}>
+                {newProdVariants.map((row, idx) => (
+                  <div
+                    key={row.id}
+                    style={{
+                      padding: 10,
+                      borderRadius: 10,
+                      background: "#fff",
+                      border: "1px solid #e4e2d8",
+                    }}
+                  >
+                    <div className="po-row-3">
+                      <div className="po-field">
+                        <label>VARIANT {idx + 1} LABEL</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Drum Shade / Large"
+                          value={row.label}
+                          onChange={(e) =>
+                            updateDraftVariantRow(row.id, "label", e.target.value)
+                          }
+                        />
+                      </div>
+
+                      <div className="po-field">
+                        <label>SKU (OPTIONAL)</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. MZ-TL-112-DRM"
+                          value={row.sku}
+                          onChange={(e) =>
+                            updateDraftVariantRow(row.id, "sku", e.target.value)
+                          }
+                        />
+                      </div>
+
+                      <div className="po-field">
+                        <label>VARIANT IMAGE URL (OPTIONAL)</label>
+                        <input
+                          type="url"
+                          placeholder="Uses main image if blank"
+                          value={row.image}
+                          onChange={(e) =>
+                            updateDraftVariantRow(row.id, "image", e.target.value)
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    {newProdVariants.length > 1 && (
+                      <div style={{ marginTop: 8, textAlign: "right" }}>
+                        <button
+                          type="button"
+                          className="po-btn-delete"
+                          onClick={() => removeDraftVariantRow(row.id)}
+                        >
+                          Remove Variant
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {addProductError && (
+              <p className="po-banner error" role="alert">
+                {addProductError}
+              </p>
+            )}
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 8,
+                marginTop: 18,
+                flexWrap: "wrap",
+              }}
+            >
+              <button
+                type="button"
+                className="secondary-action"
+                disabled={addingProduct}
+                onClick={() => handleCreateProduct(false)}
+              >
+                {addingProduct ? "Saving..." : "Save Product"}
+              </button>
+              <button
+                type="button"
+                className="primary-action"
+                disabled={addingProduct}
+                onClick={() => handleCreateProduct(true)}
+              >
+                {addingProduct ? "Saving..." : "Save & Create QR"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* FIXED MOBILE BOTTOM TAB BAR */}
       <nav

@@ -2,12 +2,14 @@
 
 import type {
   CatalogVariant,
+  CustomProductInput,
   InventoryMovement,
   POCategory,
   POOrderType,
   PurchaseOrder,
   StageKey,
   VariantInventory,
+  VariantOverride,
 } from "./catalog";
 import {
   getDefaultVariantInventory,
@@ -17,12 +19,16 @@ import {
 export const STOCK_CACHE_KEY = "mazia-inventory-stages-v4";
 export const MOVEMENTS_CACHE_KEY = "mazia-inventory-movements-v4";
 export const PO_CACHE_KEY = "mazia-inventory-pos-v4";
+export const CUSTOM_PRODUCTS_CACHE_KEY = "mazia-custom-products-v4";
+export const VARIANT_OVERRIDES_CACHE_KEY = "mazia-variant-overrides-v4";
 export const INVENTORY_CHANNEL_NAME = "mazia-inventory-live-sync";
 
 export type InventorySnapshot = {
   stock: Record<string, VariantInventory>;
   movements: InventoryMovement[];
   purchaseOrders: PurchaseOrder[];
+  customProducts: CustomProductInput[];
+  variantOverrides: Record<string, VariantOverride>;
   mode: "google-sheets" | "local-json" | "memory" | "local-cache";
 };
 
@@ -34,6 +40,8 @@ export type LiveSyncMessage = {
   stock: Record<string, VariantInventory>;
   movements: InventoryMovement[];
   purchaseOrders: PurchaseOrder[];
+  customProducts: CustomProductInput[];
+  variantOverrides: Record<string, VariantOverride>;
   timestamp: number;
 };
 
@@ -59,12 +67,27 @@ export function readLocalInventoryCache(): InventorySnapshot {
     const purchaseOrders = JSON.parse(
       localStorage.getItem(PO_CACHE_KEY) || "[]"
     );
-    return { stock, movements, purchaseOrders, mode: "local-cache" };
+    const customProducts = JSON.parse(
+      localStorage.getItem(CUSTOM_PRODUCTS_CACHE_KEY) || "[]"
+    );
+    const variantOverrides = JSON.parse(
+      localStorage.getItem(VARIANT_OVERRIDES_CACHE_KEY) || "{}"
+    );
+    return {
+      stock,
+      movements,
+      purchaseOrders,
+      customProducts,
+      variantOverrides,
+      mode: "local-cache",
+    };
   } catch {
     return {
       stock: {},
       movements: [],
       purchaseOrders: [],
+      customProducts: [],
+      variantOverrides: {},
       mode: "local-cache",
     };
   }
@@ -73,7 +96,9 @@ export function readLocalInventoryCache(): InventorySnapshot {
 function writeLocalCache(
   stock: Record<string, VariantInventory>,
   movements: InventoryMovement[],
-  purchaseOrders: PurchaseOrder[]
+  purchaseOrders: PurchaseOrder[],
+  customProducts: CustomProductInput[],
+  variantOverrides: Record<string, VariantOverride>
 ) {
   try {
     localStorage.setItem(STOCK_CACHE_KEY, JSON.stringify(stock));
@@ -84,6 +109,14 @@ function writeLocalCache(
     localStorage.setItem(
       PO_CACHE_KEY,
       JSON.stringify(purchaseOrders.slice(0, 300))
+    );
+    localStorage.setItem(
+      CUSTOM_PRODUCTS_CACHE_KEY,
+      JSON.stringify(customProducts)
+    );
+    localStorage.setItem(
+      VARIANT_OVERRIDES_CACHE_KEY,
+      JSON.stringify(variantOverrides)
     );
   } catch {
     // Ignore storage quota issues
@@ -119,11 +152,28 @@ export async function fetchInventorySnapshot(): Promise<InventorySnapshot> {
       Array.isArray(data.purchaseOrders) && data.purchaseOrders.length > 0
         ? data.purchaseOrders
         : cached.purchaseOrders;
-    writeLocalCache(mergedStock, movements, purchaseOrders);
+    const customProducts =
+      Array.isArray(data.customProducts) && data.customProducts.length > 0
+        ? data.customProducts
+        : cached.customProducts;
+    const variantOverrides =
+      data.variantOverrides && Object.keys(data.variantOverrides).length > 0
+        ? { ...cached.variantOverrides, ...data.variantOverrides }
+        : cached.variantOverrides;
+
+    writeLocalCache(
+      mergedStock,
+      movements,
+      purchaseOrders,
+      customProducts,
+      variantOverrides
+    );
     return {
       stock: mergedStock,
       movements,
       purchaseOrders,
+      customProducts,
+      variantOverrides,
       mode: data.mode || "local-json",
     };
   } catch {
@@ -188,7 +238,13 @@ export async function submitInventoryChange(params: {
       [params.variant.id]: normalizedBalance,
     };
     const updatedMovements = [data.movement, ...cached.movements].slice(0, 200);
-    writeLocalCache(updatedStock, updatedMovements, cached.purchaseOrders);
+    writeLocalCache(
+      updatedStock,
+      updatedMovements,
+      cached.purchaseOrders,
+      cached.customProducts,
+      cached.variantOverrides
+    );
 
     broadcastInventoryUpdate({
       type: "INVENTORY_UPDATED",
@@ -198,6 +254,8 @@ export async function submitInventoryChange(params: {
       stock: updatedStock,
       movements: updatedMovements,
       purchaseOrders: cached.purchaseOrders,
+      customProducts: cached.customProducts,
+      variantOverrides: cached.variantOverrides,
       timestamp: Date.now(),
     });
 
@@ -212,6 +270,128 @@ export async function submitInventoryChange(params: {
       ok: false,
       error: "Network error — could not reach inventory server.",
     };
+  }
+}
+
+export async function addCustomProduct(params: {
+  title: string;
+  finish: string;
+  material: string;
+  image?: string;
+  variants: {
+    sku?: string;
+    label: string;
+    finish?: string;
+    image?: string;
+  }[];
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  product?: CustomProductInput;
+  customProducts?: CustomProductInput[];
+  variantOverrides?: Record<string, VariantOverride>;
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "add_product", ...params }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Could not add product." };
+    }
+
+    const cached = readLocalInventoryCache();
+    const nextCustomProducts = Array.isArray(data.customProducts)
+      ? data.customProducts
+      : [data.product, ...cached.customProducts];
+    const nextOverrides = data.variantOverrides || cached.variantOverrides;
+
+    writeLocalCache(
+      cached.stock,
+      cached.movements,
+      cached.purchaseOrders,
+      nextCustomProducts,
+      nextOverrides
+    );
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      stock: cached.stock,
+      movements: cached.movements,
+      purchaseOrders: cached.purchaseOrders,
+      customProducts: nextCustomProducts,
+      variantOverrides: nextOverrides,
+      timestamp: Date.now(),
+    });
+
+    return {
+      ok: true,
+      product: data.product,
+      customProducts: nextCustomProducts,
+      variantOverrides: nextOverrides,
+    };
+  } catch {
+    return { ok: false, error: "Network error — could not add product." };
+  }
+}
+
+export async function updateVariantSku(params: {
+  variantId: string;
+  sku: string;
+  label?: string;
+  finish?: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  customProducts?: CustomProductInput[];
+  variantOverrides?: Record<string, VariantOverride>;
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "update_variant_sku", ...params }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Could not update SKU." };
+    }
+
+    const cached = readLocalInventoryCache();
+    const nextCustomProducts = Array.isArray(data.customProducts)
+      ? data.customProducts
+      : cached.customProducts;
+    const nextOverrides = data.variantOverrides || {
+      ...cached.variantOverrides,
+      [params.variantId]: data.override,
+    };
+
+    writeLocalCache(
+      cached.stock,
+      cached.movements,
+      cached.purchaseOrders,
+      nextCustomProducts,
+      nextOverrides
+    );
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      variantId: params.variantId,
+      stock: cached.stock,
+      movements: cached.movements,
+      purchaseOrders: cached.purchaseOrders,
+      customProducts: nextCustomProducts,
+      variantOverrides: nextOverrides,
+      timestamp: Date.now(),
+    });
+
+    return {
+      ok: true,
+      customProducts: nextCustomProducts,
+      variantOverrides: nextOverrides,
+    };
+  } catch {
+    return { ok: false, error: "Network error — could not update SKU." };
   }
 }
 
@@ -263,13 +443,21 @@ export async function createPurchaseOrders(params: {
       ...cached.purchaseOrders,
     ].slice(0, 300);
 
-    writeLocalCache(nextStock, nextMovements, nextPOs);
+    writeLocalCache(
+      nextStock,
+      nextMovements,
+      nextPOs,
+      cached.customProducts,
+      cached.variantOverrides
+    );
     broadcastInventoryUpdate({
       type: "INVENTORY_UPDATED",
       variantId: params.items[0]?.variantId,
       stock: nextStock,
       movements: nextMovements,
       purchaseOrders: nextPOs,
+      customProducts: cached.customProducts,
+      variantOverrides: cached.variantOverrides,
       timestamp: Date.now(),
     });
 
@@ -320,7 +508,13 @@ export async function receivePurchaseOrder(params: {
       ? data.purchaseOrders
       : cached.purchaseOrders;
 
-    writeLocalCache(nextStock, nextMovements, nextPOs);
+    writeLocalCache(
+      nextStock,
+      nextMovements,
+      nextPOs,
+      cached.customProducts,
+      cached.variantOverrides
+    );
     broadcastInventoryUpdate({
       type: "INVENTORY_UPDATED",
       variantId: data.variantId,
@@ -329,6 +523,8 @@ export async function receivePurchaseOrder(params: {
       stock: nextStock,
       movements: nextMovements,
       purchaseOrders: nextPOs,
+      customProducts: cached.customProducts,
+      variantOverrides: cached.variantOverrides,
       timestamp: Date.now(),
     });
 
@@ -362,12 +558,20 @@ export async function deletePurchaseOrder(poId: string): Promise<{
       ? data.purchaseOrders
       : cached.purchaseOrders.filter((p) => p.id !== poId);
 
-    writeLocalCache(cached.stock, cached.movements, nextPOs);
+    writeLocalCache(
+      cached.stock,
+      cached.movements,
+      nextPOs,
+      cached.customProducts,
+      cached.variantOverrides
+    );
     broadcastInventoryUpdate({
       type: "INVENTORY_UPDATED",
       stock: cached.stock,
       movements: cached.movements,
       purchaseOrders: nextPOs,
+      customProducts: cached.customProducts,
+      variantOverrides: cached.variantOverrides,
       timestamp: Date.now(),
     });
 
