@@ -1,26 +1,22 @@
-import rawProducts from "../data/products.json";
+import slimProducts from "../data/catalog-index.json";
 
-export type RawVariant = {
+export type SlimVariant = {
   id: string;
   sku: string | null;
-  barcodeValue: string | null;
   options?: { name: string; value: string }[];
   optionLabel: string;
   image: string | null;
-  stock: number;
-  barcodeStatus?: string;
 };
 
-export type RawProduct = {
+export type SlimProduct = {
   handle: string;
   title: string;
   vendor: string;
-  productType: string;
-  descriptionHtml: string;
   image: string | null;
-  images?: { url: string; position: number; alt: string }[];
-  parentBarcodeValue: string | null;
-  variants: RawVariant[];
+  parsedFinish: string | null;
+  parsedMaterial: string | null;
+  plainText: string;
+  variants: SlimVariant[];
 };
 
 export type CatalogVariant = {
@@ -28,9 +24,7 @@ export type CatalogVariant = {
   productHandle: string;
   sku: string | null;
   cleanSku: string | null;
-  /** Short, URL-safe code encoded into QR/barcodes */
   scanCode: string;
-  /** Fallback auto code (e.g. P001-V1) so old printed tags still resolve even after SKU is added/changed */
   fallbackCode: string;
   hasRealSku: boolean;
   label: string;
@@ -163,63 +157,30 @@ export function cleanSkuValue(sku: string | null | undefined): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
-function stripHtml(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function extractDetailField(html: string, fieldName: string): string | null {
-  if (!html) return null;
-  const regex = new RegExp(
-    `<(?:strong|b)[^>]*>\\s*${fieldName}\\s*:?\\s*<\\/(?:strong|b)>\\s*([^<\\n]+)`,
-    "i"
-  );
-  const match = html.match(regex);
-  if (match && match[1]) {
-    const value = stripHtml(match[1]).replace(/^:\s*/, "").trim();
-    if (value && value.length <= 60) return value;
-  }
-  return null;
-}
-
-function inferFinishFromText(html: string, title: string): string {
-  const structured = extractDetailField(html, "Finish");
-  if (structured) return structured;
-
-  const text = `${title} ${stripHtml(html)}`.toLowerCase();
-  const patterns: [RegExp, string][] = [
-    [/textured\s+matte\s+black/i, "Textured Matte Black"],
-    [/matte\s+black/i, "Matte Black"],
-    [/charcoal/i, "Charcoal"],
-    [/textured\s+brown/i, "Textured Brown"],
-    [/walnut/i, "Walnut"],
-    [/terracotta/i, "Terracotta"],
-    [/brass/i, "Brass"],
-    [/honed/i, "Honed (Matte)"],
-    [/polished/i, "Polished"],
-    [/natural\s+honey/i, "Natural Honey"],
-    [/dark\s+brown/i, "Dark Brown"],
-    [/warm\s+brown/i, "Warm Brown"],
-    [/mid-brown/i, "Mid-Brown"],
-    [/deep\s+brown/i, "Deep Brown"],
-    [/natural/i, "Natural"],
-  ];
-
-  for (const [re, label] of patterns) {
-    if (re.test(text)) return label;
-  }
+function inferFinish(p: SlimProduct): string {
+  if (p.parsedFinish) return p.parsedFinish;
+  const text = `${p.title} ${p.plainText}`.toLowerCase();
+  if (text.includes("textured matte black")) return "Textured Matte Black";
+  if (text.includes("matte black")) return "Matte Black";
+  if (text.includes("charcoal")) return "Charcoal";
+  if (text.includes("textured brown")) return "Textured Brown";
+  if (text.includes("walnut")) return "Walnut";
+  if (text.includes("terracotta")) return "Terracotta";
+  if (text.includes("brass")) return "Brass";
+  if (text.includes("honed")) return "Honed (Matte)";
+  if (text.includes("polished")) return "Polished";
+  if (text.includes("natural honey")) return "Natural Honey";
+  if (text.includes("dark brown")) return "Dark Brown";
+  if (text.includes("warm brown")) return "Warm Brown";
+  if (text.includes("mid-brown")) return "Mid-Brown";
+  if (text.includes("deep brown")) return "Deep Brown";
+  if (text.includes("natural")) return "Natural";
   return "Standard Finish";
 }
 
-function inferMaterialFromText(html: string, title: string): string {
-  const structured = extractDetailField(html, "Material");
-  if (structured) return structured;
-
-  const text = `${title} ${stripHtml(html)}`.toLowerCase();
+function inferMaterial(p: SlimProduct): string {
+  if (p.parsedMaterial) return p.parsedMaterial;
+  const text = `${p.title} ${p.plainText}`.toLowerCase();
   if (text.includes("mango wood")) return "Mango Wood";
   if (text.includes("travertine")) return "Travertine";
   if (text.includes("marble")) return "Marble";
@@ -231,8 +192,8 @@ function inferMaterialFromText(html: string, title: string): string {
 }
 
 function inferVariantLabel(
-  variant: RawVariant,
-  product: RawProduct,
+  variant: SlimVariant,
+  totalVariants: number,
   index: number,
   cleanSku: string | null
 ): string {
@@ -243,22 +204,17 @@ function inferVariantLabel(
   if (variant.optionLabel && variant.optionLabel.toLowerCase() !== "default title") {
     return variant.optionLabel;
   }
-
-  if (product.variants.length === 1) {
+  if (totalVariants === 1) {
     return cleanSku ? `Standard (${cleanSku})` : "Standard";
   }
-
   if (cleanSku) {
     const parts = cleanSku.toUpperCase().split(/[-_\s]+/);
     const matched: string[] = [];
     for (const token of parts.slice(-2)) {
-      if (SKU_TOKEN_LABELS[token]) {
-        matched.push(SKU_TOKEN_LABELS[token]);
-      }
+      if (SKU_TOKEN_LABELS[token]) matched.push(SKU_TOKEN_LABELS[token]);
     }
     if (matched.length > 0) return matched.join(" · ");
   }
-
   const imgUrl = (variant.image || "").toLowerCase();
   if (imgUrl) {
     if (imgUrl.includes("terracotta")) return "Terracotta";
@@ -271,7 +227,6 @@ function inferVariantLabel(
     if (imgUrl.includes("brown")) return "Brown";
     if (imgUrl.includes("green")) return "Green";
   }
-
   return `Variant ${index + 1}`;
 }
 
@@ -291,20 +246,25 @@ function inferVariantFinish(
   return productFinish;
 }
 
-const staticCatalogList: CatalogProduct[] = (rawProducts as RawProduct[]).map(
+const staticCatalogList: CatalogProduct[] = (slimProducts as SlimProduct[]).map(
   (product, idx) => {
     const shortCode = `P${String(idx + 1).padStart(3, "0")}`;
-    const finish = inferFinishFromText(product.descriptionHtml || "", product.title);
-    const material = inferMaterialFromText(product.descriptionHtml || "", product.title);
+    const finish = inferFinish(product);
+    const material = inferMaterial(product);
     const hasShade = /lamp|pendant|shade|sconce|light/i.test(
-      `${product.title} ${product.handle} ${product.descriptionHtml || ""}`
+      `${product.title} ${product.handle}`
     );
 
     const variants: CatalogVariant[] = (product.variants || []).map((v, vIdx) => {
       const cleanSku = cleanSkuValue(v.sku);
       const fallbackCode = `${shortCode}-V${vIdx + 1}`;
       const scanCode = cleanSku || fallbackCode;
-      const label = inferVariantLabel(v, product, vIdx, cleanSku);
+      const label = inferVariantLabel(
+        v,
+        product.variants.length,
+        vIdx,
+        cleanSku
+      );
       const variantFinish = inferVariantFinish(label, cleanSku, finish);
 
       return {
@@ -342,44 +302,50 @@ export function getAllProducts(): CatalogProduct[] {
   return staticCatalogList;
 }
 
-/**
- * Merges static Shopify catalog with runtime custom products and SKU/variant overrides.
- */
 export function buildMergedCatalog(
   customProducts: CustomProductInput[] = [],
   variantOverrides: Record<string, VariantOverride> = {}
 ): CatalogProduct[] {
-  const mergedStatic = staticCatalogList.map((product) => {
-    const updatedVariants = product.variants.map((variant) => {
-      const ov = variantOverrides[variant.id];
-      if (!ov) return variant;
+  const hasOverrides = Object.keys(variantOverrides).length > 0;
+  if (customProducts.length === 0 && !hasOverrides) {
+    return staticCatalogList;
+  }
 
-      const hasSkuKey = Object.prototype.hasOwnProperty.call(ov, "sku");
-      const nextCleanSku = hasSkuKey
-        ? cleanSkuValue(ov.sku)
-        : variant.cleanSku;
-      const nextScanCode = nextCleanSku || variant.fallbackCode;
-      const nextLabel = ov.label?.trim() || variant.label;
-      const nextFinish = ov.finish?.trim() || variant.finish;
-      const nextImage = ov.image?.trim() || variant.image;
+  const mergedStatic = hasOverrides
+    ? staticCatalogList.map((product) => {
+        if (!product.variants.some((v) => variantOverrides[v.id])) {
+          return product;
+        }
+        const updatedVariants = product.variants.map((variant) => {
+          const ov = variantOverrides[variant.id];
+          if (!ov) return variant;
 
-      return {
-        ...variant,
-        sku: nextCleanSku,
-        cleanSku: nextCleanSku,
-        scanCode: nextScanCode,
-        hasRealSku: Boolean(nextCleanSku),
-        label: nextLabel,
-        finish: nextFinish,
-        image: nextImage,
-      };
-    });
+          const hasSkuKey = Object.prototype.hasOwnProperty.call(ov, "sku");
+          const nextCleanSku = hasSkuKey
+            ? cleanSkuValue(ov.sku)
+            : variant.cleanSku;
+          const nextScanCode = nextCleanSku || variant.fallbackCode;
+          const nextLabel = ov.label?.trim() || variant.label;
+          const nextFinish = ov.finish?.trim() || variant.finish;
+          const nextImage = ov.image?.trim() || variant.image;
 
-    return {
-      ...product,
-      variants: updatedVariants,
-    };
-  });
+          return {
+            ...variant,
+            sku: nextCleanSku,
+            cleanSku: nextCleanSku,
+            scanCode: nextScanCode,
+            hasRealSku: Boolean(nextCleanSku),
+            label: nextLabel,
+            finish: nextFinish,
+            image: nextImage,
+          };
+        });
+
+        return { ...product, variants: updatedVariants };
+      })
+    : staticCatalogList;
+
+  if (customProducts.length === 0) return mergedStatic;
 
   const mappedCustom: CatalogProduct[] = customProducts.map((cp, idx) => {
     const index = staticCatalogList.length + idx + 1;
@@ -397,7 +363,10 @@ export function buildMergedCatalog(
       const cleanSku = cleanSkuValue(rawSku);
       const fallbackCode = `${shortCode}-V${vIdx + 1}`;
       const scanCode = cleanSku || fallbackCode;
-      const label = ov?.label?.trim() || v.label?.trim() || (cp.variants.length === 1 ? "Standard" : `Variant ${vIdx + 1}`);
+      const label =
+        ov?.label?.trim() ||
+        v.label?.trim() ||
+        (cp.variants.length === 1 ? "Standard" : `Variant ${vIdx + 1}`);
       const variantFinish = ov?.finish?.trim() || v.finish?.trim() || finish;
       const image = ov?.image?.trim() || v.image || cp.image || null;
 

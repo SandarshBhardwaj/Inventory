@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   buildMergedCatalog,
@@ -73,7 +73,10 @@ export default function Workspace() {
   const [staffEmail, setStaffEmail] = useState("MAZIA Staff");
 
   const [active, setActive] = useState("overview");
+  const [, startTabTransition] = useTransition();
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
+  const [productsPageLimit, setProductsPageLimit] = useState(36);
   const [selectedProductHandle, setSelectedProductHandle] = useState<
     string | null
   >(null);
@@ -111,6 +114,7 @@ export default function Workspace() {
   );
   const [drillOnlyInStock, setDrillOnlyInStock] = useState<boolean>(true);
   const [drillSearch, setDrillSearch] = useState<string>("");
+  const deferredDrillSearch = useDeferredValue(drillSearch);
   const [recentlyUpdatedIds, setRecentlyUpdatedIds] = useState<
     Record<string, number>
   >({});
@@ -120,6 +124,7 @@ export default function Workspace() {
     "all"
   );
   const [catalogFilterQuery, setCatalogFilterQuery] = useState("");
+  const deferredCatalogQuery = useDeferredValue(catalogFilterQuery);
 
   // Inline Edit / Add SKU state inside Product Detail modal
   const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
@@ -202,8 +207,21 @@ export default function Workspace() {
     }, 4500);
   }, []);
 
+  const lastFingerprintRef = useRef<string>("");
+
   const refreshInventory = useCallback(async () => {
     const snap = await fetchInventorySnapshot();
+    const fingerprint = `${snap.movements[0]?.id || ""}|${snap.movements.length}|${
+      snap.purchaseOrders?.length || 0
+    }|${snap.customProducts?.length || 0}|${
+      Object.keys(snap.variantOverrides || {}).length
+    }|${Object.keys(snap.stock || {}).length}|${snap.mode}`;
+
+    if (fingerprint === lastFingerprintRef.current) {
+      return;
+    }
+    lastFingerprintRef.current = fingerprint;
+
     setStockMap((prev) => {
       for (const [vid, inv] of Object.entries(snap.stock)) {
         const old = prev[vid];
@@ -289,7 +307,7 @@ export default function Workspace() {
       if (document.visibilityState === "visible") {
         refreshInventory();
       }
-    }, 4000);
+    }, 15000);
 
     return () => {
       if (bc) bc.close();
@@ -357,7 +375,7 @@ export default function Workspace() {
   }, [products, stockMap]);
 
   const filteredCatalogProducts = useMemo(() => {
-    const q = catalogFilterQuery.trim().toLowerCase();
+    const q = deferredCatalogQuery.trim().toLowerCase();
     return products.filter((p) => {
       const hasMissingSku = p.variants.some((v) => !v.hasRealSku);
       if (skuFilter === "no-sku" && !hasMissingSku) return false;
@@ -376,7 +394,7 @@ export default function Workspace() {
         )
       );
     });
-  }, [products, skuFilter, catalogFilterQuery]);
+  }, [products, skuFilter, deferredCatalogQuery]);
 
   function handleStageCardClick(stageKey: StageKey) {
     if (activeStageDrill === stageKey) {
@@ -396,7 +414,7 @@ export default function Workspace() {
 
   const drillItems = useMemo(() => {
     if (!activeStageDrill) return [];
-    const q = drillSearch.trim().toLowerCase();
+    const q = deferredDrillSearch.trim().toLowerCase();
 
     const rows: {
       product: CatalogProduct;
@@ -428,10 +446,10 @@ export default function Workspace() {
 
     rows.sort((a, b) => b.stageQty - a.stageQty);
     return rows;
-  }, [activeStageDrill, drillSearch, drillOnlyInStock, products, stockMap]);
+  }, [activeStageDrill, deferredDrillSearch, drillOnlyInStock, products, stockMap]);
 
   const searchResults = useMemo((): SearchResult[] => {
-    const query = search.trim().toLowerCase();
+    const query = deferredSearch.trim().toLowerCase();
     if (!query) return [];
     const results: SearchResult[] = [];
 
@@ -468,15 +486,18 @@ export default function Workspace() {
     });
 
     return results.slice(0, 12);
-  }, [products, search]);
+  }, [products, deferredSearch]);
 
   function navigate(section: string) {
-    setActive(section);
-    setSelectedProductHandle(null);
-    setSelectedVariantId(null);
-    setEditingVariantId(null);
-    setSkuEditFeedback(null);
-    setSearch("");
+    startTabTransition(() => {
+      setActive(section);
+      setSelectedProductHandle(null);
+      setSelectedVariantId(null);
+      setEditingVariantId(null);
+      setSkuEditFeedback(null);
+      setProductsPageLimit(36);
+      setSearch("");
+    });
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   }
 
@@ -1564,7 +1585,10 @@ export default function Workspace() {
                   </div>
                 ) : (
                   <div className="product-grid">
-                    {filteredCatalogProducts.map((product) => {
+                    {(deferredCatalogQuery.trim()
+                      ? filteredCatalogProducts
+                      : filteredCatalogProducts.slice(0, productsPageLimit)
+                    ).map((product) => {
                       const hasMissingSku = product.variants.some(
                         (v) => !v.hasRealSku
                       );
@@ -1637,11 +1661,39 @@ export default function Workspace() {
                       );
                     })}
                   </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
+                  {!deferredCatalogQuery.trim() &&
+                    filteredCatalogProducts.length > productsPageLimit && (
+                      <div
+                        style={{
+                          marginTop: 22,
+                          display: "flex",
+                          justifyContent: "center",
+                          gap: 10,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="secondary-action"
+                          onClick={() => setProductsPageLimit((n) => n + 48)}
+                        >
+                          Load 48 More ({filteredCatalogProducts.length - productsPageLimit} remaining)
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-action"
+                          onClick={() =>
+                            setProductsPageLimit(filteredCatalogProducts.length)
+                          }
+                        >
+                          Show All ({filteredCatalogProducts.length})
+                        </button>
+                      </div>
+                    )}
+                </>
+              )}
+            </div>
+          )}
 
         {active === "barcodes" && (
           <BarcodeStudio

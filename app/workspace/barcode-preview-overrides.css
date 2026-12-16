@@ -312,7 +312,7 @@
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: rgba(246, 245, 243, 0.94); backdrop-filter: blur(28px) saturate(180%);
+  background: rgba(246, 245, 243, 0.94);
   display: flex;
   flex-direction: column;
 }

@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import JsBarcode from "jsbarcode";
 import QRCode from "qrcode";
 import type { CatalogProduct } from "../../lib/catalog";
@@ -14,10 +21,25 @@ type LabelItem = {
   code: string;
 };
 
-function QrGraphic({ value, size = 76 }: { value: string; size?: number }) {
-  const [svgMarkup, setSvgMarkup] = useState("");
+const qrSvgCache = new Map<string, string>();
+
+const QrGraphic = memo(function QrGraphic({
+  value,
+  size = 76,
+}: {
+  value: string;
+  size?: number;
+}) {
+  const [svgMarkup, setSvgMarkup] = useState<string>(
+    () => qrSvgCache.get(value) || ""
+  );
 
   useEffect(() => {
+    const cached = qrSvgCache.get(value);
+    if (cached) {
+      setSvgMarkup(cached);
+      return;
+    }
     let mounted = true;
     QRCode.toString(value, {
       type: "svg",
@@ -26,6 +48,7 @@ function QrGraphic({ value, size = 76 }: { value: string; size?: number }) {
       color: { dark: "#111111", light: "#ffffff" },
     })
       .then((svg) => {
+        qrSvgCache.set(value, svg);
         if (mounted) setSvgMarkup(svg);
       })
       .catch(() => {
@@ -43,9 +66,13 @@ function QrGraphic({ value, size = 76 }: { value: string; size?: number }) {
       dangerouslySetInnerHTML={{ __html: svgMarkup }}
     />
   );
-}
+});
 
-function MiniBarcodeGraphic({ value }: { value: string }) {
+const MiniBarcodeGraphic = memo(function MiniBarcodeGraphic({
+  value,
+}: {
+  value: string;
+}) {
   const ref = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
@@ -79,7 +106,94 @@ function MiniBarcodeGraphic({ value }: { value: string }) {
       />
     </div>
   );
-}
+});
+
+const BarcodeProductCard = memo(function BarcodeProductCard({
+  product,
+  selectedSet,
+  onToggle,
+}: {
+  product: CatalogProduct;
+  selectedSet: Set<string>;
+  onToggle: (id: string) => void;
+}) {
+  const parentId = `parent:${product.handle}`;
+  return (
+    <div className="barcode-product">
+      <div className="barcode-product-heading">
+        <div className="barcode-product-image">
+          {product.image && (
+            <img src={product.image} alt={product.title} loading="lazy" />
+          )}
+        </div>
+        <div className="barcode-product-info">
+          <span>
+            {product.shortCode} · {product.finish.toUpperCase()}
+          </span>
+          <h3>{product.title}</h3>
+          <small>
+            {product.variants.length} variant
+            {product.variants.length > 1 ? "s" : ""} · {product.material}
+          </small>
+        </div>
+        <a
+          className="studio-open-link"
+          href={`/p/${encodeURIComponent(
+            product.variants[0]?.scanCode || product.shortCode
+          )}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open
+        </a>
+      </div>
+
+      <label className="barcode-selection parent-selection">
+        <input
+          type="checkbox"
+          checked={selectedSet.has(parentId)}
+          onChange={() => onToggle(parentId)}
+        />
+        <div>
+          <strong>Parent tag ({product.shortCode})</strong>
+          <small>Opens product page with all variants</small>
+        </div>
+        <span className="selection-type">PARENT</span>
+      </label>
+
+      <div className="barcode-variants">
+        {product.variants.map((v) => {
+          const id = `variant:${v.id}`;
+          return (
+            <label className="barcode-selection" key={v.id}>
+              <input
+                type="checkbox"
+                checked={selectedSet.has(id)}
+                onChange={() => onToggle(id)}
+              />
+              <div className="barcode-variant-image">
+                {v.image && <img src={v.image} alt={v.label} loading="lazy" />}
+              </div>
+              <div className="barcode-variant-info">
+                <strong>{v.scanCode}</strong>
+                <small>{v.label}</small>
+              </div>
+              <span
+                className={`sku-status ${
+                  v.hasRealSku ? "ready" : "auto-code"
+                }`}
+              >
+                {v.hasRealSku ? "SKU" : "NO SKU"}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
+const INITIAL_VISIBLE_COUNT = 30;
 
 export default function BarcodeStudio({
   products,
@@ -93,12 +207,16 @@ export default function BarcodeStudio({
   onConsumeInitialSelection?: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [selected, setSelected] = useState<string[]>(initialSelectedIds);
   const [showPreview, setShowPreview] = useState(initialOpenPreview);
   const [baseUrl, setBaseUrl] = useState("");
   const [format, setFormat] = useState<LabelFormat>("qr");
   const [stickerSize, setStickerSize] = useState<StickerSize>("50x25");
   const [onlyRealSkus, setOnlyRealSkus] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_COUNT);
+
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
 
   useEffect(() => {
     setBaseUrl(window.location.origin.replace(/\/+$/, ""));
@@ -114,7 +232,6 @@ export default function BarcodeStudio({
     }
   }, [initialSelectedIds, initialOpenPreview, onConsumeInitialSelection]);
 
-  // Lock body scroll when preview modal is open
   useEffect(() => {
     if (!showPreview) return;
     const prev = document.body.style.overflow;
@@ -125,7 +242,7 @@ export default function BarcodeStudio({
   }, [showPreview]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return products.filter((p) => {
       if (onlyRealSkus && !p.variants.some((v) => v.hasRealSku)) return false;
       if (!q) return true;
@@ -141,34 +258,34 @@ export default function BarcodeStudio({
         )
       );
     });
-  }, [query, products, onlyRealSkus]);
+  }, [deferredQuery, products, onlyRealSkus]);
+
+  const displayedProducts = useMemo(() => {
+    if (deferredQuery.trim()) return filtered;
+    return filtered.slice(0, visibleLimit);
+  }, [filtered, deferredQuery, visibleLimit]);
 
   const labels: LabelItem[] = useMemo(() => {
+    if (selectedSet.size === 0) return [];
     const out: LabelItem[] = [];
     products.forEach((p) => {
-      if (selected.includes(`parent:${p.handle}`)) {
-        out.push({
-          id: `parent:${p.handle}`,
-          code: p.shortCode,
-        });
+      if (selectedSet.has(`parent:${p.handle}`)) {
+        out.push({ id: `parent:${p.handle}`, code: p.shortCode });
       }
       p.variants.forEach((v) => {
-        if (selected.includes(`variant:${v.id}`)) {
-          out.push({
-            id: `variant:${v.id}`,
-            code: v.scanCode,
-          });
+        if (selectedSet.has(`variant:${v.id}`)) {
+          out.push({ id: `variant:${v.id}`, code: v.scanCode });
         }
       });
     });
     return out;
-  }, [products, selected]);
+  }, [products, selectedSet]);
 
-  function toggle(id: string) {
+  const toggle = React.useCallback((id: string) => {
     setSelected((s) =>
       s.includes(id) ? s.filter((x) => x !== id) : [...s, id]
     );
-  }
+  }, []);
 
   function selectAllFiltered() {
     const ids = filtered.flatMap((p) =>
@@ -179,13 +296,21 @@ export default function BarcodeStudio({
     setSelected((s) => Array.from(new Set([...s, ...ids])));
   }
 
-  const readyCount = products.reduce(
-    (n, p) => n + p.variants.filter((v) => v.hasRealSku).length,
-    0
+  const readyCount = useMemo(
+    () =>
+      products.reduce(
+        (n, p) => n + p.variants.filter((v) => v.hasRealSku).length,
+        0
+      ),
+    [products]
   );
-  const autoCodeCount = products.reduce(
-    (n, p) => n + p.variants.filter((v) => !v.hasRealSku).length,
-    0
+  const autoCodeCount = useMemo(
+    () =>
+      products.reduce(
+        (n, p) => n + p.variants.filter((v) => !v.hasRealSku).length,
+        0
+      ),
+    [products]
   );
 
   const cleanOrigin = baseUrl.trim().replace(/\/+$/, "");
@@ -224,7 +349,6 @@ export default function BarcodeStudio({
         </div>
       </div>
 
-      {/* LABEL CONFIG BAR */}
       <div className="studio-config-panel">
         <div className="studio-config-field">
           <label>LABEL TYPE</label>
@@ -271,7 +395,6 @@ export default function BarcodeStudio({
         )}
       </div>
 
-      {/* SEARCH + QUICK SELECTION + INLINE PREVIEW BUTTON */}
       <div className="studio-toolbar-v2">
         <div className="barcode-filter">
           <span>⌕</span>
@@ -279,7 +402,10 @@ export default function BarcodeStudio({
             type="search"
             placeholder="Search product, SKU, or finish..."
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setVisibleLimit(INITIAL_VISIBLE_COUNT);
+            }}
           />
           {query && (
             <button type="button" onClick={() => setQuery("")}>
@@ -293,7 +419,10 @@ export default function BarcodeStudio({
             <input
               type="checkbox"
               checked={onlyRealSkus}
-              onChange={(e) => setOnlyRealSkus(e.target.checked)}
+              onChange={(e) => {
+                setOnlyRealSkus(e.target.checked);
+                setVisibleLimit(INITIAL_VISIBLE_COUNT);
+              }}
             />
             <span>Assigned SKUs only</span>
           </label>
@@ -303,7 +432,7 @@ export default function BarcodeStudio({
             className="studio-btn-outline"
             onClick={selectAllFiltered}
           >
-            Select visible
+            Select all ({filtered.length})
           </button>
 
           <button
@@ -330,82 +459,44 @@ export default function BarcodeStudio({
         </div>
       </div>
 
-      {/* PRODUCT LIST */}
       <div className="barcode-product-list">
-        {filtered.map((p) => (
-          <div className="barcode-product" key={p.handle}>
-            <div className="barcode-product-heading">
-              <div className="barcode-product-image">
-                {p.image && <img src={p.image} alt={p.title} loading="lazy" />}
-              </div>
-              <div className="barcode-product-info">
-                <span>
-                  {p.shortCode} · {p.finish.toUpperCase()}
-                </span>
-                <h3>{p.title}</h3>
-                <small>
-                  {p.variants.length} variant{p.variants.length > 1 ? "s" : ""} ·{" "}
-                  {p.material}
-                </small>
-              </div>
-              <a
-                className="studio-open-link"
-                href={`/p/${encodeURIComponent(p.variants[0]?.scanCode || p.shortCode)}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open
-              </a>
-            </div>
-
-            <label className="barcode-selection parent-selection">
-              <input
-                type="checkbox"
-                checked={selected.includes(`parent:${p.handle}`)}
-                onChange={() => toggle(`parent:${p.handle}`)}
-              />
-              <div>
-                <strong>Parent tag ({p.shortCode})</strong>
-                <small>Opens product page with all variants</small>
-              </div>
-              <span className="selection-type">PARENT</span>
-            </label>
-
-            <div className="barcode-variants">
-              {p.variants.map((v) => {
-                const id = `variant:${v.id}`;
-                return (
-                  <label className="barcode-selection" key={v.id}>
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(id)}
-                      onChange={() => toggle(id)}
-                    />
-                    <div className="barcode-variant-image">
-                      {v.image && (
-                        <img src={v.image} alt={v.label} loading="lazy" />
-                      )}
-                    </div>
-                    <div className="barcode-variant-info">
-                      <strong>{v.scanCode}</strong>
-                      <small>{v.label}</small>
-                    </div>
-                    <span
-                      className={`sku-status ${
-                        v.hasRealSku ? "ready" : "auto-code"
-                      }`}
-                    >
-                      {v.hasRealSku ? "SKU" : "NO SKU"}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
+        {displayedProducts.map((p) => (
+          <BarcodeProductCard
+            key={p.handle}
+            product={p}
+            selectedSet={selectedSet}
+            onToggle={toggle}
+          />
         ))}
       </div>
 
-      {/* ALWAYS-ACCESSIBLE FLOATING PREVIEW BAR */}
+      {!deferredQuery.trim() && filtered.length > visibleLimit && (
+        <div
+          style={{
+            marginTop: 18,
+            display: "flex",
+            justifyContent: "center",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          <button
+            type="button"
+            className="secondary-action"
+            onClick={() => setVisibleLimit((n) => n + 40)}
+          >
+            Load 40 More ({filtered.length - visibleLimit} remaining)
+          </button>
+          <button
+            type="button"
+            className="secondary-action"
+            onClick={() => setVisibleLimit(filtered.length)}
+          >
+            Show All ({filtered.length})
+          </button>
+        </div>
+      )}
+
       {selected.length > 0 && !showPreview && (
         <div className="barcode-floating-bar">
           <div className="floating-bar-info">
@@ -432,7 +523,6 @@ export default function BarcodeStudio({
         </div>
       )}
 
-      {/* FULLSCREEN PREVIEW MODAL WITH STICKY TOP HEADER */}
       {showPreview && labels.length > 0 && (
         <div className="label-preview-modal" role="dialog" aria-modal="true">
           <div className="label-preview-topbar">

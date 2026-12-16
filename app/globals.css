@@ -5,8 +5,8 @@
   --background: #f6f5f3;
   --surface: rgba(255, 255, 255, 0.76);
   --surface-solid: #ffffff;
-  --glass-bg: rgba(255, 255, 255, 0.72);
-  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-bg: rgba(255, 255, 255, 0.92);
+  --glass-bg-strong: rgba(255, 255, 255, 0.97);
   --glass-subtle: rgba(246, 245, 243, 0.72);
   --glass-border: rgba(255, 255, 255, 0.92);
   --glass-hairline: rgba(17, 17, 17, 0.08);
@@ -50,7 +50,6 @@ body {
     radial-gradient(ellipse at 92% 12%, rgba(232, 224, 213, 0.55), transparent 40rem),
     radial-gradient(ellipse at 50% 100%, rgba(238, 236, 231, 0.7), transparent 46rem),
     var(--background);
-  background-attachment: fixed;
 }
 
 button,
@@ -694,8 +693,6 @@ button {
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), var(--glass-specular);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   padding: 22px 20px;
   border-radius: 20px;
 }
@@ -730,8 +727,6 @@ button {
   background: var(--glass-bg-strong);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), var(--glass-specular);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   border-radius: 24px;
   display: flex;
   justify-content: space-between;
@@ -848,8 +843,6 @@ button {
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
   box-shadow: var(--glass-shadow), var(--glass-specular);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
   cursor: pointer;
   min-width: 0;
   overflow: hidden;
@@ -971,7 +964,6 @@ button {
   border-radius: 22px;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
-  backdrop-filter: var(--glass-blur);
 }
 
 .empty-catalogue h3 {
@@ -1236,7 +1228,6 @@ button {
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), var(--glass-specular);
-  backdrop-filter: var(--glass-blur);
 }
 
 .barcode-stats span,
@@ -1302,7 +1293,6 @@ button {
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow), var(--glass-specular);
-  backdrop-filter: var(--glass-blur);
 }
 
 .barcode-product-heading {
@@ -1600,4 +1590,14 @@ button {
   .product-grid {
     grid-template-columns: 1fr !important;
   }
+}
+
+/* Hardware paint containment for smooth 120fps scrolling across 133+ products */
+.product-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 310px;
+}
+.barcode-product {
+  content-visibility: auto;
+  contain-intrinsic-size: 190px;
 }
