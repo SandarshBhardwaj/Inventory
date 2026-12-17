@@ -185,9 +185,15 @@ export function resolveVariantStock(
   stockMap: Record<string, VariantInventory>,
   variant: CatalogVariant
 ): VariantInventory {
-  return stockMap[variant.id]
-    ? normalizeVariantInventory(stockMap[variant.id])
-    : getDefaultVariantInventory(variant);
+  const byId = stockMap[variant.id];
+  if (byId) return normalizeVariantInventory(byId);
+
+  const bySku =
+    (variant.cleanSku && stockMap[variant.cleanSku]) ||
+    stockMap[variant.scanCode];
+  if (bySku) return normalizeVariantInventory(bySku);
+
+  return getDefaultVariantInventory(variant);
 }
 
 export async function submitInventoryChange(params: {

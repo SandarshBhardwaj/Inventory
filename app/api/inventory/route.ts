@@ -428,7 +428,9 @@ export async function POST(request: Request) {
         createdPOs.push(po);
 
         if (recQty > 0 && item.variantId) {
-          const current = normalizeVariantInventory(store.stock[item.variantId]);
+          const current = normalizeVariantInventory(
+  store.stock[body.variantId] || (body.sku ? store.stock[body.sku] : undefined)
+);
           const nextBal: VariantInventory = {
             ...current,
             raw: current.raw + recQty,
@@ -523,7 +525,9 @@ export async function POST(request: Request) {
       let mv: InventoryMovement | undefined;
 
       if (po.variantId) {
-        const current = normalizeVariantInventory(store.stock[po.variantId]);
+        const current = normalizeVariantInventory(
+  store.stock[body.variantId] || (body.sku ? store.stock[body.sku] : undefined)
+);
         updatedBalance = {
           ...current,
           raw: current.raw + addQty,
@@ -603,7 +607,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid stage." }, { status: 400 });
     }
 
-    const current = normalizeVariantInventory(store.stock[body.variantId]);
+    const current = normalizeVariantInventory(
+  store.stock[body.variantId] || (body.sku ? store.stock[body.sku] : undefined)
+);
     const next: VariantInventory = { ...current };
 
     if (body.action === "in") {
