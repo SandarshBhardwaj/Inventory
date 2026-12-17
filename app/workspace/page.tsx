@@ -211,11 +211,14 @@ export default function Workspace() {
 
   const refreshInventory = useCallback(async () => {
     const snap = await fetchInventorySnapshot();
-    const fingerprint = `${snap.movements[0]?.id || ""}|${snap.movements.length}|${
-      snap.purchaseOrders?.length || 0
-    }|${snap.customProducts?.length || 0}|${
-      Object.keys(snap.variantOverrides || {}).length
-    }|${Object.keys(snap.stock || {}).length}|${snap.mode}`;
+   const fingerprint = JSON.stringify({
+  stock: snap.stock,
+  mvId: snap.movements[0]?.id || "",
+  poCount: snap.purchaseOrders?.length || 0,
+  cpCount: snap.customProducts?.length || 0,
+  ovCount: Object.keys(snap.variantOverrides || {}).length,
+  mode: snap.mode,
+});
 
     if (fingerprint === lastFingerprintRef.current) {
       return;
