@@ -1,5 +1,5 @@
 "use client";
-
+import SuppliesView from "./SuppliesView";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -32,6 +32,9 @@ import {
   updateVariantSku,
   VARIANT_OVERRIDES_CACHE_KEY,
   type LiveSyncMessage,
+  deleteSupplyItem,
+  saveSupplyItem,
+  type SupplyItem,
 } from "../../lib/inventoryClient";
 import BarcodeStudio from "./BarcodeStudio";
 import POInwardView from "./POInwardView";
@@ -67,10 +70,12 @@ const STAGE_CARDS: StageCardConfig[] = [
 
 const sections = [
   { id: "overview", label: "Overview", mobileLabel: "Overview", icon: "◫" },
-  { id: "po-inward", label: "PO Inward", mobileLabel: "PO Inward", icon: "⊞" },
+  { id: "po-inward", label: "PO Inward", mobileLabel: "PO", icon: "⊞" },
   { id: "products", label: "Products & Stock", mobileLabel: "Stock", icon: "▦" },
+  { id: "shades", label: "Shades", mobileLabel: "Shades", icon: "◐" },
+  { id: "packaging", label: "Box Inventory", mobileLabel: "Boxes", icon: "⬡" },
   { id: "barcodes", label: "Barcode & QR Studio", mobileLabel: "Labels", icon: "▥" },
-  { id: "activity", label: "Activity Log", mobileLabel: "Activity", icon: "≡" },
+  { id: "activity", label: "Activity Log", mobileLabel: "Log", icon: "≡" },
 ];
 
 export default function Workspace() {
@@ -90,34 +95,24 @@ export default function Workspace() {
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [productsPageLimit, setProductsPageLimit] = useState(36);
-  const [selectedProductHandle, setSelectedProductHandle] = useState<
-    string | null
-  >(null);
-  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
-    null
-  );
-  const [pmPreviewVariantId, setPmPreviewVariantId] = useState<string | null>(
-    null
-  );
+  const [selectedProductHandle, setSelectedProductHandle] = useState<string | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const [pmPreviewVariantId, setPmPreviewVariantId] = useState<string | null>(null);
 
   // Runtime catalog extensions (added products & added/edited SKUs)
   const [customProducts, setCustomProducts] = useState<CustomProductInput[]>([]);
-  const [variantOverrides, setVariantOverrides] = useState<
-    Record<string, VariantOverride>
-  >({});
+  const [variantOverrides, setVariantOverrides] = useState<Record<string, VariantOverride>>({});
   const [deletedHandles, setDeletedHandles] = useState<string[]>([]);
-  const [extraVariants, setExtraVariants] = useState<Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>>({});
+  const [extraVariants, setExtraVariants] = useState<
+    Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>
+  >({});
   const [deletedVariantIds, setDeletedVariantIds] = useState<string[]>([]);
   const [showAddVariantForm, setShowAddVariantForm] = useState(false);
   const [newVarLabel, setNewVarLabel] = useState("");
   const [newVarSku, setNewVarSku] = useState("");
   const [newVarFinish, setNewVarFinish] = useState("");
   const [addingVariant, setAddingVariant] = useState(false);
-  const [modalOrigin, setModalOrigin] = useState<{ x: string; y: string }>({
-    x: "50%",
-    y: "50%",
-  });
-  const [catalogViewMode, setCatalogViewMode] = useState<"grid" | "carousel">("grid");
+  const [modalOrigin, setModalOrigin] = useState<{ x: string; y: string }>({ x: "50%", y: "50%" });
 
   const products = useMemo(
     () => buildMergedCatalog(customProducts, variantOverrides, deletedHandles, extraVariants, deletedVariantIds),
@@ -130,9 +125,12 @@ export default function Workspace() {
   }, [products, selectedProductHandle]);
 
   const [stockMap, setStockMap] = useState<Record<string, VariantInventory>>({});
+  const [dimensionsMap, setDimensionsMap] = useState<Record<string, string>>({});
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [syncMode, setSyncMode] = useState<string>("loading");
+  const [shadesList, setShadesList] = useState<SupplyItem[]>([]);
+  const [packagingList, setPackagingList] = useState<SupplyItem[]>([]);
 
   // Overview stage drill-down
   const [activeStageDrill, setActiveStageDrill] = useState<StageKey | null>(() => {
@@ -147,14 +145,10 @@ export default function Workspace() {
   const [drillOnlyInStock, setDrillOnlyInStock] = useState<boolean>(true);
   const [drillSearch, setDrillSearch] = useState<string>("");
   const deferredDrillSearch = useDeferredValue(drillSearch);
-  const [recentlyUpdatedIds, setRecentlyUpdatedIds] = useState<
-    Record<string, number>
-  >({});
+  const [recentlyUpdatedIds, setRecentlyUpdatedIds] = useState<Record<string, number>>({});
 
   // Products & Stock: SKU filter + local filter
-  const [skuFilter, setSkuFilter] = useState<"all" | "no-sku" | "has-sku">(
-    "all"
-  );
+  const [skuFilter, setSkuFilter] = useState<"all" | "no-sku" | "has-sku">("all");
   const [catalogFilterQuery, setCatalogFilterQuery] = useState("");
   const deferredCatalogQuery = useDeferredValue(catalogFilterQuery);
 
@@ -164,10 +158,7 @@ export default function Workspace() {
   const [editLabelValue, setEditLabelValue] = useState("");
   const [editFinishValue, setEditFinishValue] = useState("");
   const [skuEditSaving, setSkuEditSaving] = useState(false);
-  const [skuEditFeedback, setSkuEditFeedback] = useState<{
-    type: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [skuEditFeedback, setSkuEditFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Add New Product Modal state
   const [showAddProductModal, setShowAddProductModal] = useState(false);
@@ -222,9 +213,7 @@ export default function Workspace() {
   function handleSignOut() {
     try {
       sessionStorage.removeItem("mazia_staff_session");
-    } catch {
-      // Ignore
-    }
+    } catch {}
     router.push("/");
   }
 
@@ -245,8 +234,11 @@ export default function Workspace() {
     const snap = await fetchInventorySnapshot();
     const fingerprint = JSON.stringify({
       stock: snap.stock,
+      dimensions: (snap as { dimensions?: Record<string, string> }).dimensions || {},
       mvId: snap.movements[0]?.id || "",
       poCount: snap.purchaseOrders?.length || 0,
+      shCount: snap.shades?.length || 0,
+      pkCount: snap.packaging?.length || 0,
       cpCount: snap.customProducts?.length || 0,
       ovCount: Object.keys(snap.variantOverrides || {}).length,
       evCount: Object.keys(snap.extraVariants || {}).length,
@@ -275,8 +267,11 @@ export default function Workspace() {
       }
       return snap.stock;
     });
+    setDimensionsMap((snap as { dimensions?: Record<string, string> }).dimensions || {});
     setMovements(snap.movements);
     setPurchaseOrders(snap.purchaseOrders || []);
+    setShadesList(snap.shades || []);
+    setPackagingList(snap.packaging || []);
     setCustomProducts(snap.customProducts || []);
     setVariantOverrides(snap.variantOverrides || {});
     setDeletedHandles(snap.deletedHandles || []);
@@ -297,27 +292,15 @@ export default function Workspace() {
           if (event.data?.type === "INVENTORY_UPDATED") {
             setStockMap(event.data.stock);
             setMovements(event.data.movements);
-            if (event.data.purchaseOrders) {
-              setPurchaseOrders(event.data.purchaseOrders);
-            }
-            if (event.data.customProducts) {
-              setCustomProducts(event.data.customProducts);
-            }
-            if (event.data.variantOverrides) {
-              setVariantOverrides(event.data.variantOverrides);
-            }
-            if (event.data.deletedHandles) {
-              setDeletedHandles(event.data.deletedHandles);
-            }
-            if (event.data.variantId) {
-              markVariantUpdated(event.data.variantId);
-            }
+            if (event.data.purchaseOrders) setPurchaseOrders(event.data.purchaseOrders);
+            if (event.data.customProducts) setCustomProducts(event.data.customProducts);
+            if (event.data.variantOverrides) setVariantOverrides(event.data.variantOverrides);
+            if (event.data.deletedHandles) setDeletedHandles(event.data.deletedHandles);
+            if (event.data.variantId) markVariantUpdated(event.data.variantId);
           }
         };
       }
-    } catch {
-      // Ignore
-    }
+    } catch {}
 
     function onStorage(e: StorageEvent) {
       if (
@@ -337,9 +320,7 @@ export default function Workspace() {
     }
 
     function onVisibilityOrFocus() {
-      if (document.visibilityState === "visible") {
-        refreshInventory();
-      }
+      if (document.visibilityState === "visible") refreshInventory();
     }
 
     window.addEventListener("storage", onStorage);
@@ -347,9 +328,7 @@ export default function Workspace() {
     document.addEventListener("visibilitychange", onVisibilityOrFocus);
 
     const pollTimer = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        refreshInventory();
-      }
+      if (document.visibilityState === "visible") refreshInventory();
     }, 5000);
 
     return () => {
@@ -397,9 +376,7 @@ export default function Workspace() {
       });
     });
 
-    const productsMissingSku = products.filter((p) =>
-      p.variants.some((v) => !v.hasRealSku)
-    ).length;
+    const productsMissingSku = products.filter((p) => p.variants.some((v) => !v.hasRealSku)).length;
 
     return {
       totalVariants,
@@ -431,9 +408,7 @@ export default function Workspace() {
         p.finish.toLowerCase().includes(q) ||
         p.material.toLowerCase().includes(q) ||
         p.variants.some(
-          (v) =>
-            v.scanCode.toLowerCase().includes(q) ||
-            v.label.toLowerCase().includes(q)
+          (v) => v.scanCode.toLowerCase().includes(q) || v.label.toLowerCase().includes(q)
         )
       );
     });
@@ -449,10 +424,7 @@ export default function Workspace() {
     setDrillSearch("");
     setDrillOnlyInStock(totals.byStage[stageKey] > 0);
     setTimeout(() => {
-      drillPanelRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-      });
+      drillPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }, 60);
   }
 
@@ -469,7 +441,7 @@ export default function Workspace() {
 
     products.forEach((product) => {
       product.variants.forEach((variant) => {
-        const inventory = resolveVariantStock(stockMap, variant);
+        const inventory = computeSetInventory(product, variant, stockMap);
         const stageQty = inventory[activeStageDrill];
 
         if (drillOnlyInStock && stageQty <= 0) return;
@@ -555,7 +527,6 @@ export default function Workspace() {
     setSearch("");
   }
 
-  // Jump directly to Barcode & QR Studio with specific variant(s) selected & preview open
   function openCreateQrForVariants(variantIds: string[]) {
     setSelectedProductHandle(null);
     setSelectedVariantId(null);
@@ -574,10 +545,7 @@ export default function Workspace() {
     setSkuEditFeedback(null);
   }
 
-  async function handleSaveVariantSku(
-    variant: CatalogVariant,
-    alsoCreateQr: boolean
-  ) {
+  async function handleSaveVariantSku(variant: CatalogVariant, alsoCreateQr: boolean) {
     if (skuEditSaving) return;
     setSkuEditSaving(true);
     setSkuEditFeedback(null);
@@ -592,10 +560,7 @@ export default function Workspace() {
     setSkuEditSaving(false);
 
     if (!res.ok) {
-      setSkuEditFeedback({
-        type: "error",
-        text: res.error || "Could not save SKU.",
-      });
+      setSkuEditFeedback({ type: "error", text: res.error || "Could not save SKU." });
       return;
     }
 
@@ -649,14 +614,9 @@ export default function Workspace() {
   }
 
   async function handleDeleteVariant(variant: CatalogVariant, productHandle: string) {
-    const confirmed = window.confirm(
-      `Delete variant "${variant.label}" (${variant.scanCode}) from this product?`
-    );
+    const confirmed = window.confirm(`Delete variant "${variant.label}" (${variant.scanCode}) from this product?`);
     if (!confirmed) return;
-    const res = await deleteVariantFromProduct({
-      variantId: variant.id,
-      productHandle,
-    });
+    const res = await deleteVariantFromProduct({ variantId: variant.id, productHandle });
     if (!res.ok) {
       setSkuEditFeedback({ type: "error", text: res.error || "Could not delete variant." });
       return;
@@ -682,9 +642,7 @@ export default function Workspace() {
   }
 
   async function handleDeleteProduct(product: CatalogProduct) {
-    const confirmed = window.confirm(
-      `Delete "${product.title}" from the dashboard catalog?`
-    );
+    const confirmed = window.confirm(`Delete "${product.title}" from the dashboard catalog?`);
     if (!confirmed) return;
     const res = await deleteProduct(product.handle);
     if (!res.ok) {
@@ -698,15 +656,12 @@ export default function Workspace() {
     setPmPreviewVariantId(null);
   }
 
-  // Add New Product handlers
   function openAddProductModal() {
     setNewProdTitle("");
     setNewProdFinish("Natural");
     setNewProdMaterial("Mango Wood");
     setNewProdImage("");
-    setNewProdVariants([
-      { id: `dv_${Date.now()}`, label: "Standard", sku: "", image: "" },
-    ]);
+    setNewProdVariants([{ id: `dv_${Date.now()}`, label: "Standard", sku: "", image: "" }]);
     setAddProductError("");
     setShowAddProductModal(true);
   }
@@ -714,29 +669,16 @@ export default function Workspace() {
   function addDraftVariantRow() {
     setNewProdVariants((prev) => [
       ...prev,
-      {
-        id: `dv_${Date.now()}_${prev.length + 1}`,
-        label: `Variant ${prev.length + 1}`,
-        sku: "",
-        image: "",
-      },
+      { id: `dv_${Date.now()}_${prev.length + 1}`, label: `Variant ${prev.length + 1}`, sku: "", image: "" },
     ]);
   }
 
-  function updateDraftVariantRow(
-    id: string,
-    field: keyof DraftVariantRow,
-    value: string
-  ) {
-    setNewProdVariants((prev) =>
-      prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
-    );
+  function updateDraftVariantRow(id: string, field: keyof DraftVariantRow, value: string) {
+    setNewProdVariants((prev) => prev.map((row) => (row.id === id ? { ...row, [field]: value } : row)));
   }
 
   function removeDraftVariantRow(id: string) {
-    setNewProdVariants((prev) =>
-      prev.length > 1 ? prev.filter((r) => r.id !== id) : prev
-    );
+    setNewProdVariants((prev) => (prev.length > 1 ? prev.filter((r) => r.id !== id) : prev));
   }
 
   async function handleCreateProduct(alsoCreateQr: boolean) {
@@ -756,9 +698,7 @@ export default function Workspace() {
       image: newProdImage.trim() || undefined,
       variants: newProdVariants.map((v, idx) => ({
         sku: v.sku.trim() || undefined,
-        label:
-          v.label.trim() ||
-          (newProdVariants.length === 1 ? "Standard" : `Variant ${idx + 1}`),
+        label: v.label.trim() || (newProdVariants.length === 1 ? "Standard" : `Variant ${idx + 1}`),
         finish: newProdFinish.trim() || undefined,
         image: v.image.trim() || newProdImage.trim() || undefined,
       })),
@@ -785,38 +725,14 @@ export default function Workspace() {
 
   function exportActivityCsv() {
     const headers = [
-      "Timestamp",
-      "SKU",
-      "Product",
-      "Variant",
-      "Action",
-      "Stage",
-      "Target Stage",
-      "Qty",
-      "Reason",
-      "Note",
-      "Raw After",
-      "Polish After",
-      "RFD After",
-      "Reject After",
-      "RTO After",
+      "Timestamp", "SKU", "Product", "Variant", "Action", "Stage", "Target Stage",
+      "Qty", "Reason", "Note", "Raw After", "Polish After", "RFD After", "Reject After", "RTO After",
     ];
     const rows = movements.map((m) => [
-      m.timestamp,
-      m.sku,
-      m.productTitle,
-      m.variantLabel,
-      m.action,
-      m.stage,
-      m.targetStage || "",
-      String(m.quantity),
-      m.reason,
-      m.note || "",
-      String(m.balanceAfter.raw),
-      String(m.balanceAfter.polish),
-      String(m.balanceAfter.rfd ?? 0),
-      String(m.balanceAfter.reject ?? 0),
-      String(m.balanceAfter.rto ?? 0),
+      m.timestamp, m.sku, m.productTitle, m.variantLabel, m.action, m.stage, m.targetStage || "",
+      String(m.quantity), m.reason, m.note || "",
+      String(m.balanceAfter.raw), String(m.balanceAfter.polish), String(m.balanceAfter.rfd ?? 0),
+      String(m.balanceAfter.reject ?? 0), String(m.balanceAfter.rto ?? 0),
     ]);
     const csv = [headers, ...rows]
       .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
@@ -903,11 +819,7 @@ export default function Workspace() {
               {item.label}
             </button>
           ))}
-          <a
-            className="nav-item"
-            href="/scan"
-            style={{ textDecoration: "none" }}
-          >
+          <a className="nav-item" href="/scan" style={{ textDecoration: "none" }}>
             <span className="nav-icon">⌖</span>
             Open Scanner
           </a>
@@ -916,13 +828,7 @@ export default function Workspace() {
         <div className="sidebar-bottom">
           <div className="staff-avatar">M</div>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <strong
-              style={{
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
+            <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {staffEmail}
             </strong>
             <span>{syncMode.toUpperCase()}</span>
@@ -965,11 +871,7 @@ export default function Workspace() {
               />
 
               {search && (
-                <button
-                  className="global-search-clear"
-                  onClick={() => setSearch("")}
-                  aria-label="Clear search"
-                >
+                <button className="global-search-clear" onClick={() => setSearch("")} aria-label="Clear search">
                   ×
                 </button>
               )}
@@ -996,11 +898,7 @@ export default function Workspace() {
                         <div className="search-result-image">
                           {result.variant?.image || result.product.image ? (
                             <img
-                              src={
-                                result.variant?.image ||
-                                result.product.image ||
-                                ""
-                              }
+                              src={result.variant?.image || result.product.image || ""}
                               alt={result.product.title}
                             />
                           ) : (
@@ -1010,17 +908,11 @@ export default function Workspace() {
 
                         <div className="search-result-info">
                           <strong>{result.product.title}</strong>
-                          <span>
-                            {result.variant
-                              ? result.variant.label
-                              : result.product.finish}
-                          </span>
+                          <span>{result.variant ? result.variant.label : result.product.finish}</span>
                           <small>{result.matchedValue}</small>
                         </div>
 
-                        <span className="search-result-type">
-                          {result.matchType}
-                        </span>
+                        <span className="search-result-type">{result.matchType}</span>
                       </button>
                     ))
                   )}
@@ -1028,11 +920,7 @@ export default function Workspace() {
               )}
             </div>
 
-            <button
-              type="button"
-              className="secondary-action refresh-stock-btn"
-              onClick={refreshInventory}
-            >
+            <button type="button" className="secondary-action refresh-stock-btn" onClick={refreshInventory}>
               ↻ Refresh
             </button>
           </div>
@@ -1044,22 +932,15 @@ export default function Workspace() {
               <div>
                 <h2>Inventory Overview.</h2>
                 <p>
-                  Tap any stage card below to inspect its live product list —
-                  counts update automatically as stock moves.
+                  Tap any stage card below to inspect its live product list — counts update automatically as stock moves.
                 </p>
               </div>
               <span className="live-sync-pill">
-                <i /> LIVE SYNC · {products.length} ITEMS / {totals.totalVariants}{" "}
-                SKUS
+                <i /> LIVE SYNC · {products.length} ITEMS / {totals.totalVariants} SKUS
               </span>
             </div>
 
-            {/* 5 CLICKABLE STAGE KPI BUTTONS */}
-            <div
-              className="overview-cards five-stage-cards"
-              role="group"
-              aria-label="Inventory stages"
-            >
+            <div className="overview-cards five-stage-cards" role="group" aria-label="Inventory stages">
               {STAGE_CARDS.map((card) => {
                 const count = totals.byStage[card.key];
                 const skuCount = totals.skuCounts[card.key];
@@ -1068,9 +949,7 @@ export default function Workspace() {
                   <button
                     key={card.key}
                     type="button"
-                    className={`stage-kpi-btn kpi-${card.key} ${
-                      isSelected ? "active" : ""
-                    }`}
+                    className={`stage-kpi-btn kpi-${card.key} ${isSelected ? "active" : ""}`}
                     onClick={() => handleStageCardClick(card.key)}
                   >
                     <div>
@@ -1080,8 +959,7 @@ export default function Workspace() {
                       </div>
                       <strong>{count}</strong>
                       <small>
-                        {card.subtitle} · {skuCount} SKU
-                        {skuCount === 1 ? "" : "s"}
+                        {card.subtitle} · {skuCount} SKU{skuCount === 1 ? "" : "s"}
                       </small>
                     </div>
                     <div className="kpi-card-cta">
@@ -1092,7 +970,6 @@ export default function Workspace() {
               })}
             </div>
 
-            {/* LIVE DRILL-DOWN LIST FOR THE CLICKED STAGE */}
             {activeStageDrill && activeStageMeta && (
               <section
                 className="stage-drilldown-panel"
@@ -1102,16 +979,13 @@ export default function Workspace() {
                 <div className="drilldown-header">
                   <div className="drilldown-title-block">
                     <span className="panel-eyebrow">
-                      LIVE STAGE BREAKDOWN ·{" "}
-                      {totals.byStage[activeStageDrill]} TOTAL UNITS
+                      LIVE STAGE BREAKDOWN · {totals.byStage[activeStageDrill]} TOTAL UNITS
                     </span>
                     <h2>
-                      {activeStageMeta.title} ({drillItems.length} SKU
-                      {drillItems.length === 1 ? "" : "s"})
+                      {activeStageMeta.title} ({drillItems.length} SKU{drillItems.length === 1 ? "" : "s"})
                     </h2>
                     <p>
-                      {activeStageMeta.subtitle}. Updates live whenever stock is
-                      moved via Update Stock or QR scan.
+                      {activeStageMeta.subtitle}. Updates live whenever stock is moved via Update Stock or QR scan.
                     </p>
                   </div>
 
@@ -1125,9 +999,7 @@ export default function Workspace() {
                     />
                     <button
                       type="button"
-                      className={`drilldown-filter-btn ${
-                        drillOnlyInStock ? "active" : ""
-                      }`}
+                      className={`drilldown-filter-btn ${drillOnlyInStock ? "active" : ""}`}
                       onClick={() => setDrillOnlyInStock((v) => !v)}
                     >
                       {drillOnlyInStock
@@ -1146,17 +1018,14 @@ export default function Workspace() {
 
                 {totals.byStage[activeStageDrill] === 0 && (
                   <div className="drilldown-empty-note">
-                    Currently <strong>0 units</strong> in{" "}
-                    {activeStageMeta.title}. Showing all SKUs below — click{" "}
-                    <strong>Update Stock</strong> on any SKU to add or move
-                    units and watch this list update live.
+                    Currently <strong>0 units</strong> in {activeStageMeta.title}. Showing all SKUs below — click{" "}
+                    <strong>Update Stock</strong> on any SKU to add or move units and watch this list update live.
                   </div>
                 )}
 
                 {drillItems.length === 0 ? (
                   <div className="drilldown-empty-note">
-                    No matching SKUs found. Try clearing the search filter or
-                    toggling <strong>Showing All</strong>.
+                    No matching SKUs found. Try clearing the search filter or toggling <strong>Showing All</strong>.
                   </div>
                 ) : (
                   <div className="drilldown-list">
@@ -1164,19 +1033,13 @@ export default function Workspace() {
                       const isUpdated = Boolean(recentlyUpdatedIds[variant.id]);
                       return (
                         <div
-                          className={`drilldown-item-row ${
-                            isUpdated ? "just-updated" : ""
-                          }`}
+                          className={`drilldown-item-row ${isUpdated ? "just-updated" : ""}`}
                           key={variant.id}
                         >
                           <div className="drilldown-item-main">
                             <div className="drilldown-thumb">
                               {variant.image ? (
-                                <img
-                                  src={variant.image}
-                                  alt={variant.label}
-                                  loading="lazy"
-                                />
+                                <img src={variant.image} alt={variant.label} loading="lazy" />
                               ) : (
                                 <span>—</span>
                               )}
@@ -1187,29 +1050,15 @@ export default function Workspace() {
                                 {product.title} — {variant.label}
                               </strong>
                               <span>
-                                SKU: <strong>{variant.scanCode}</strong> ·
-                                Finish: {variant.finish} · {product.material}
+                                SKU: <strong>{variant.scanCode}</strong> · Finish: {variant.finish} · {product.material}
                               </span>
                               <small>
-                                <span
-                                  className="stage-pill-group"
-                                  style={{ marginTop: 4 }}
-                                >
-                                  <span className="stage-pill stage-raw">
-                                    Raw: {inventory.raw}
-                                  </span>
-                                  <span className="stage-pill stage-polish">
-                                    Polish: {inventory.polish}
-                                  </span>
-                                  <span className="stage-pill stage-rfd">
-                                    RFD: {inventory.rfd}
-                                  </span>
-                                  <span className="stage-pill stage-reject">
-                                    Reject: {inventory.reject}
-                                  </span>
-                                  <span className="stage-pill stage-rto">
-                                    RTO: {inventory.rto}
-                                  </span>
+                                <span className="stage-pill-group" style={{ marginTop: 4 }}>
+                                  <span className="stage-pill stage-raw">Raw: {inventory.raw}</span>
+                                  <span className="stage-pill stage-polish">Polish: {inventory.polish}</span>
+                                  <span className="stage-pill stage-rfd">RFD: {inventory.rfd}</span>
+                                  <span className="stage-pill stage-reject">Reject: {inventory.reject}</span>
+                                  <span className="stage-pill stage-rto">RTO: {inventory.rto}</span>
                                 </span>
                               </small>
                             </div>
@@ -1218,18 +1067,12 @@ export default function Workspace() {
                           <div className="drilldown-item-right">
                             <div className="drilldown-focus-count">
                               <strong>{stageQty}</strong>
-                              <span>
-                                {isUpdated
-                                  ? "UPDATED"
-                                  : activeStageDrill.toUpperCase()}
-                              </span>
+                              <span>{isUpdated ? "UPDATED" : activeStageDrill.toUpperCase()}</span>
                             </div>
 
                             <a
                               className="open-landing-link"
-                              href={`/p/${encodeURIComponent(
-                                variant.scanCode
-                              )}?stage=${activeStageDrill}`}
+                              href={`/p/${encodeURIComponent(variant.scanCode)}?stage=${activeStageDrill}`}
                               target="_blank"
                               rel="noreferrer"
                             >
@@ -1249,16 +1092,13 @@ export default function Workspace() {
                 <span className="panel-eyebrow">QUICK WORKFLOW</span>
                 <h2>Create Inward POs, add SKUs, or print compact QR tags.</h2>
                 <p>
-                  Place vendor POs to bring Raw inventory in, assign missing
-                  SKUs on existing products, or generate compact QR labels.
+                  Place vendor POs to bring Raw inventory in, assign missing SKUs on existing products, or generate
+                  compact QR labels.
                 </p>
               </div>
 
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <button
-                  className="primary-action"
-                  onClick={() => navigate("po-inward")}
-                >
+                <button className="primary-action" onClick={() => navigate("po-inward")}>
                   Open PO Inward
                 </button>
                 <button
@@ -1280,11 +1120,12 @@ export default function Workspace() {
             products={products}
             stockMap={stockMap}
             purchaseOrders={purchaseOrders}
+            shades={shadesList}
+            packaging={packagingList}
             onDataUpdated={(payload) => {
               if (payload.stock) setStockMap(payload.stock);
               if (payload.movements) setMovements(payload.movements);
-              if (payload.purchaseOrders)
-                setPurchaseOrders(payload.purchaseOrders);
+              if (payload.purchaseOrders) setPurchaseOrders(payload.purchaseOrders);
             }}
           />
         )}
@@ -1296,8 +1137,7 @@ export default function Workspace() {
                 <span className="panel-eyebrow">PRODUCT &amp; SKU MANAGER</span>
                 <h2>All products.</h2>
                 <p>
-                  Add new products, assign or edit SKUs on existing items, and
-                  generate compact QR tags.
+                  Add new products, assign or edit SKUs on existing items, and generate compact QR tags.
                 </p>
               </div>
 
@@ -1315,7 +1155,6 @@ export default function Workspace() {
               </div>
             </div>
 
-            {/* FILTER TOOLBAR: ALL / NO SKU / HAS SKU + INLINE SEARCH */}
             <div className="products-filter-bar">
               <div className="po-filter-pills">
                 <button
@@ -1343,21 +1182,19 @@ export default function Workspace() {
 
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <input
-                type="search"
-                className="po-table-search"
-                placeholder="Filter products, SKU, finish..."
-                value={catalogFilterQuery}
-                onChange={(e) => setCatalogFilterQuery(e.target.value)}
-              />
+                  type="search"
+                  className="po-table-search"
+                  placeholder="Filter products, SKU, finish..."
+                  value={catalogFilterQuery}
+                  onChange={(e) => setCatalogFilterQuery(e.target.value)}
+                />
               </div>
             </div>
 
-            {/* ELEVATED iOS 26 LIQUID GLASS PRODUCT MANAGEMENT STUDIO MODAL */}
             {selectedProduct && (() => {
               const showcaseVariant =
-                selectedProduct.variants.find(
-                  (v) => v.id === (pmPreviewVariantId || selectedVariantId)
-                ) || selectedProduct.variants[0];
+                selectedProduct.variants.find((v) => v.id === (pmPreviewVariantId || selectedVariantId)) ||
+                selectedProduct.variants[0];
 
               const productTotals = selectedProduct.variants.reduce(
                 (acc, v) => {
@@ -1393,37 +1230,21 @@ export default function Workspace() {
                 >
                   <div
                     className="pm-studio-sheet"
-                    style={
-                      {
-                        "--origin-x": modalOrigin.x,
-                        "--origin-y": modalOrigin.y,
-                      } as React.CSSProperties
-                    }
+                    style={{ "--origin-x": modalOrigin.x, "--origin-y": modalOrigin.y } as React.CSSProperties}
                   >
-                    {/* STICKY GLASS TOPBAR */}
                     <div className="pm-studio-topbar">
                       <div className="pm-topbar-brand">
                         <span className="pm-wordmark-badge">MÂZIA</span>
-                        <span className="pm-meta-chip">
-                          {selectedProduct.shortCode}
-                        </span>
-                        <span className="pm-meta-chip wood">
-                          {selectedProduct.material}
-                        </span>
-                        {selectedProduct.isCustom && (
-                          <span className="pm-meta-chip">CUSTOM</span>
-                        )}
+                        <span className="pm-meta-chip">{selectedProduct.shortCode}</span>
+                        <span className="pm-meta-chip wood">{selectedProduct.material}</span>
+                        {selectedProduct.isCustom && <span className="pm-meta-chip">CUSTOM</span>}
                       </div>
 
                       <div className="pm-topbar-actions">
                         <button
                           type="button"
                           className="primary-action"
-                          onClick={() =>
-                            openCreateQrForVariants(
-                              selectedProduct.variants.map((v) => v.id)
-                            )
-                          }
+                          onClick={() => openCreateQrForVariants(selectedProduct.variants.map((v) => v.id))}
                         >
                           Create All QRs ({selectedProduct.variants.length})
                         </button>
@@ -1445,18 +1266,12 @@ export default function Workspace() {
                       </div>
                     </div>
 
-                    {/* 2-COLUMN EDITORIAL SPLIT BODY */}
                     <div className="pm-studio-body">
-                      {/* LEFT: GALLERY PEDESTAL & PRODUCT SUMMARY */}
                       <aside className="pm-showcase-card">
                         <div className="pm-pedestal-frame">
                           {showcaseVariant?.image || selectedProduct.image ? (
                             <img
-                              src={
-                                showcaseVariant?.image ||
-                                selectedProduct.image ||
-                                ""
-                              }
+                              src={showcaseVariant?.image || selectedProduct.image || ""}
                               alt={selectedProduct.title}
                             />
                           ) : (
@@ -1465,9 +1280,7 @@ export default function Workspace() {
                         </div>
 
                         <span className="panel-eyebrow">PRODUCT IDENTITY</span>
-                        <h2 className="pm-showcase-title">
-                          {selectedProduct.title}
-                        </h2>
+                        <h2 className="pm-showcase-title">{selectedProduct.title}</h2>
 
                         <div className="pm-spec-grid">
                           <div className="pm-spec-tile">
@@ -1483,22 +1296,16 @@ export default function Workspace() {
                         <div className="pm-total-strip">
                           <span>TOTAL ACROSS VARIANTS</span>
                           <strong>
-                            R:{productTotals.raw} · P:{productTotals.polish} ·
-                            RFD:{productTotals.rfd}
+                            R:{productTotals.raw} · P:{productTotals.polish} · RFD:{productTotals.rfd}
                           </strong>
                         </div>
                       </aside>
 
-                      {/* RIGHT: VARIANT & SKU MANAGEMENT CARDS */}
                       <div className="pm-variants-col">
                         <div className="pm-variants-header">
                           <div>
-                            <span className="panel-eyebrow">
-                              SKU &amp; STAGE INVENTORY
-                            </span>
-                            <h3>
-                              Variants ({selectedProduct.variants.length})
-                            </h3>
+                            <span className="panel-eyebrow">SKU &amp; STAGE INVENTORY</span>
+                            <h3>Variants ({selectedProduct.variants.length})</h3>
                           </div>
                           <button
                             type="button"
@@ -1511,11 +1318,7 @@ export default function Workspace() {
                         </div>
 
                         {showAddVariantForm && (
-                          <form
-                            className="inline-sku-editor"
-                            onSubmit={handleAddVariantSubmit}
-                            style={{ marginTop: 0 }}
-                          >
+                          <form className="inline-sku-editor" onSubmit={handleAddVariantSubmit} style={{ marginTop: 0 }}>
                             <div className="po-row-3">
                               <div className="po-field">
                                 <label>VARIANT LABEL *</label>
@@ -1555,38 +1358,28 @@ export default function Workspace() {
                         )}
 
                         {skuEditFeedback && (
-                          <p
-                            className={`po-banner ${skuEditFeedback.type}`}
-                            style={{ marginTop: 0 }}
-                            role="status"
-                          >
+                          <p className={`po-banner ${skuEditFeedback.type}`} style={{ marginTop: 0 }} role="status">
                             {skuEditFeedback.text}
                           </p>
                         )}
 
                         {selectedProduct.variants.map((variant) => {
                           const inv = computeSetInventory(selectedProduct, variant, stockMap);
+                          const dim = resolveVariantDimensions(dimensionsMap, variant);
                           const isEditing = editingVariantId === variant.id;
                           const isHighlighted =
-                            selectedVariantId === variant.id ||
-                            pmPreviewVariantId === variant.id;
+                            selectedVariantId === variant.id || pmPreviewVariantId === variant.id;
 
                           return (
                             <div
                               key={variant.id}
-                              className={`pm-variant-glass-card ${
-                                isHighlighted ? "is-highlighted" : ""
-                              }`}
+                              className={`pm-variant-glass-card ${isHighlighted ? "is-highlighted" : ""}`}
                               onClick={() => setPmPreviewVariantId(variant.id)}
                             >
                               <div className="pm-variant-top">
                                 <div className="pm-variant-thumb">
                                   {variant.image ? (
-                                    <img
-                                      src={variant.image}
-                                      alt={variant.label}
-                                      loading="lazy"
-                                    />
+                                    <img src={variant.image} alt={variant.label} loading="lazy" />
                                   ) : (
                                     <span>—</span>
                                   )}
@@ -1595,11 +1388,7 @@ export default function Workspace() {
                                 <div className="pm-variant-title-block">
                                   <div className="pm-variant-title-row">
                                     <strong>{variant.label}</strong>
-                                    <span
-                                      className={`sku-status ${
-                                        variant.hasRealSku ? "ready" : "missing"
-                                      }`}
-                                    >
+                                    <span className={`sku-status ${variant.hasRealSku ? "ready" : "missing"}`}>
                                       {variant.hasRealSku
                                         ? `SKU: ${variant.cleanSku}`
                                         : `NO SKU · Tag ${variant.scanCode}`}
@@ -1607,11 +1396,11 @@ export default function Workspace() {
                                   </div>
                                   <span className="pm-variant-sub">
                                     Finish: {variant.finish}
+                                    {dim ? ` · Size: ${dim}` : ""}
                                   </span>
                                 </div>
                               </div>
 
-                              {/* 5-TILE STAGE BREAKDOWN MATRIX */}
                               <div className="pm-stage-matrix">
                                 <div className="pm-stage-cell">
                                   <span>RAW</span>
@@ -1635,26 +1424,14 @@ export default function Workspace() {
                                 </div>
                               </div>
 
-                              {/* ACTION BAR */}
-                              <div
-                                className="pm-variant-actions"
-                                onClick={(e) => e.stopPropagation()}
-                              >
+                              <div className="pm-variant-actions" onClick={(e) => e.stopPropagation()}>
                                 <button
                                   type="button"
                                   className="secondary-action"
                                   style={{ height: 36, padding: "0 14px" }}
-                                  onClick={() =>
-                                    isEditing
-                                      ? setEditingVariantId(null)
-                                      : startEditingVariant(variant)
-                                  }
+                                  onClick={() => (isEditing ? setEditingVariantId(null) : startEditingVariant(variant))}
                                 >
-                                  {isEditing
-                                    ? "Cancel"
-                                    : variant.hasRealSku
-                                      ? "Edit SKU"
-                                      : "+ Add SKU"}
+                                  {isEditing ? "Cancel" : variant.hasRealSku ? "Edit SKU" : "+ Add SKU"}
                                 </button>
 
                                 <button
@@ -1666,9 +1443,7 @@ export default function Workspace() {
                                     borderColor: "rgba(139, 94, 52, 0.35)",
                                     color: "#784c24",
                                   }}
-                                  onClick={() =>
-                                    openCreateQrForVariants([variant.id])
-                                  }
+                                  onClick={() => openCreateQrForVariants([variant.id])}
                                 >
                                   Create QR
                                 </button>
@@ -1676,12 +1451,7 @@ export default function Workspace() {
                                 <button
                                   type="button"
                                   className="pm-danger-btn"
-                                  onClick={() =>
-                                    handleDeleteVariantStock(
-                                      variant,
-                                      selectedProduct.title
-                                    )
-                                  }
+                                  onClick={() => handleDeleteVariantStock(variant, selectedProduct.title)}
                                 >
                                   Delete Stock
                                 </button>
@@ -1689,21 +1459,14 @@ export default function Workspace() {
                                 <button
                                   type="button"
                                   className="pm-danger-btn"
-                                  onClick={() =>
-                                    handleDeleteVariant(
-                                      variant,
-                                      selectedProduct.handle
-                                    )
-                                  }
+                                  onClick={() => handleDeleteVariant(variant, selectedProduct.handle)}
                                 >
                                   Delete Variant
                                 </button>
 
                                 <a
                                   className="open-landing-link"
-                                  href={`/p/${encodeURIComponent(
-                                    variant.scanCode
-                                  )}`}
+                                  href={`/p/${encodeURIComponent(variant.scanCode)}`}
                                   target="_blank"
                                   rel="noreferrer"
                                 >
@@ -1711,12 +1474,8 @@ export default function Workspace() {
                                 </a>
                               </div>
 
-                              {/* INLINE ADD / EDIT SKU FORM */}
                               {isEditing && (
-                                <div
-                                  className="inline-sku-editor"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
+                                <div className="inline-sku-editor" onClick={(e) => e.stopPropagation()}>
                                   <div className="po-row-3">
                                     <div className="po-field">
                                       <label>SKU CODE</label>
@@ -1724,9 +1483,7 @@ export default function Workspace() {
                                         type="text"
                                         placeholder="e.g. MZ-DC-01"
                                         value={editSkuValue}
-                                        onChange={(e) =>
-                                          setEditSkuValue(e.target.value)
-                                        }
+                                        onChange={(e) => setEditSkuValue(e.target.value)}
                                       />
                                     </div>
 
@@ -1736,9 +1493,7 @@ export default function Workspace() {
                                         type="text"
                                         placeholder="e.g. Drum Shade / Natural"
                                         value={editLabelValue}
-                                        onChange={(e) =>
-                                          setEditLabelValue(e.target.value)
-                                        }
+                                        onChange={(e) => setEditLabelValue(e.target.value)}
                                       />
                                     </div>
 
@@ -1748,9 +1503,7 @@ export default function Workspace() {
                                         type="text"
                                         placeholder="e.g. Natural / Matte Black"
                                         value={editFinishValue}
-                                        onChange={(e) =>
-                                          setEditFinishValue(e.target.value)
-                                        }
+                                        onChange={(e) => setEditFinishValue(e.target.value)}
                                       />
                                     </div>
                                   </div>
@@ -1768,9 +1521,7 @@ export default function Workspace() {
                                       type="button"
                                       className="secondary-action"
                                       disabled={skuEditSaving}
-                                      onClick={() =>
-                                        handleSaveVariantSku(variant, false)
-                                      }
+                                      onClick={() => handleSaveVariantSku(variant, false)}
                                     >
                                       {skuEditSaving ? "Saving..." : "Save SKU"}
                                     </button>
@@ -1778,9 +1529,7 @@ export default function Workspace() {
                                       type="button"
                                       className="primary-action"
                                       disabled={skuEditSaving}
-                                      onClick={() =>
-                                        handleSaveVariantSku(variant, true)
-                                      }
+                                      onClick={() => handleSaveVariantSku(variant, true)}
                                     >
                                       Save &amp; Create QR
                                     </button>
@@ -1797,99 +1546,84 @@ export default function Workspace() {
               );
             })()}
 
-            {/* PRODUCT GRID */}
             {!selectedProduct && (
               <>
                 {filteredCatalogProducts.length === 0 ? (
                   <div className="empty-catalogue">
                     <h3>No products match this filter.</h3>
                     <p>
-                      Try switching between All Products, No SKU, and Has SKU,
-                      or clearing your search filter.
+                      Try switching between All Products, No SKU, and Has SKU, or clearing your search filter.
                     </p>
                   </div>
                 ) : (
                   <>
                     <div className="product-grid">
-                    {(deferredCatalogQuery.trim()
-                      ? filteredCatalogProducts
-                      : filteredCatalogProducts.slice(0, productsPageLimit)
-                    ).map((product) => {
-                      const hasMissingSku = product.variants.some(
-                        (v) => !v.hasRealSku
-                      );
-                      const pTotals = product.variants.reduce(
-                        (acc, v) => {
-                          const inv = resolveVariantStock(stockMap, v);
-                          return {
-                            raw: acc.raw + inv.raw,
-                            polish: acc.polish + inv.polish,
-                            rfd: acc.rfd + inv.rfd,
-                            reject: acc.reject + inv.reject,
-                            rto: acc.rto + inv.rto,
-                          };
-                        },
-                        { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 }
-                      );
+                      {(deferredCatalogQuery.trim()
+                        ? filteredCatalogProducts
+                        : filteredCatalogProducts.slice(0, productsPageLimit)
+                      ).map((product) => {
+                        const hasMissingSku = product.variants.some((v) => !v.hasRealSku);
+                        const pTotals = product.variants.reduce(
+                          (acc, v) => {
+                            const inv = resolveVariantStock(stockMap, v);
+                            return {
+                              raw: acc.raw + inv.raw,
+                              polish: acc.polish + inv.polish,
+                              rfd: acc.rfd + inv.rfd,
+                              reject: acc.reject + inv.reject,
+                              rto: acc.rto + inv.rto,
+                            };
+                          },
+                          { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 }
+                        );
 
-                      return (
-                        <button
-                          key={product.handle}
-                          className="product-card"
-                          onClick={(e) => {
-                            captureOriginFromEvent(e);
-                            setSelectedProductHandle(product.handle);
-                            setSelectedVariantId(null);
-                            setEditingVariantId(null);
-                            setSkuEditFeedback(null);
-                          }}
-                        >
-                          <div className="product-card-image">
-                            {product.image ? (
-                              <img
-                                src={product.image}
-                                alt={product.title}
-                                loading="lazy"
-                              />
-                            ) : (
-                              <span>No image</span>
-                            )}
+                        return (
+                          <button
+                            key={product.handle}
+                            className="product-card"
+                            onClick={(e) => {
+                              captureOriginFromEvent(e);
+                              setSelectedProductHandle(product.handle);
+                              setSelectedVariantId(null);
+                              setEditingVariantId(null);
+                              setSkuEditFeedback(null);
+                            }}
+                          >
+                            <div className="product-card-image">
+                              {product.image ? (
+                                <img src={product.image} alt={product.title} loading="lazy" />
+                              ) : (
+                                <span>No image</span>
+                              )}
 
-                            {hasMissingSku && (
-                              <span className="card-nosku-badge">NO SKU</span>
-                            )}
+                              {hasMissingSku && <span className="card-nosku-badge">NO SKU</span>}
 
-                            <span className="variant-count">
-                              {product.variants.length} SKU
-                              {product.variants.length > 1 ? "S" : ""}
-                            </span>
-                          </div>
-
-                          <div className="product-card-info">
-                            <span className="product-vendor">
-                              {product.shortCode} · {product.finish}
-                            </span>
-
-                            <h3>{product.title}</h3>
-
-                            <div className="product-card-footer">
-                              <span>
-                                R:{pTotals.raw} · P:{pTotals.polish} · RFD:
-                                {pTotals.rfd}
-                                {pTotals.rto > 0 ? ` · RTO:${pTotals.rto}` : ""}
-                                {pTotals.reject > 0
-                                  ? ` · Rej:${pTotals.reject}`
-                                  : ""}
+                              <span className="variant-count">
+                                {product.variants.length} SKU{product.variants.length > 1 ? "S" : ""}
                               </span>
-                              <span>Manage</span>
                             </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {!deferredCatalogQuery.trim() &&
-                    filteredCatalogProducts.length > productsPageLimit && (
+
+                            <div className="product-card-info">
+                              <span className="product-vendor">
+                                {product.shortCode} · {product.finish}
+                              </span>
+
+                              <h3>{product.title}</h3>
+
+                              <div className="product-card-footer">
+                                <span>
+                                  R:{pTotals.raw} · P:{pTotals.polish} · RFD:{pTotals.rfd}
+                                  {pTotals.rto > 0 ? ` · RTO:${pTotals.rto}` : ""}
+                                  {pTotals.reject > 0 ? ` · Rej:${pTotals.reject}` : ""}
+                                </span>
+                                <span>Manage</span>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {!deferredCatalogQuery.trim() && filteredCatalogProducts.length > productsPageLimit && (
                       <div
                         style={{
                           marginTop: 22,
@@ -1909,9 +1643,7 @@ export default function Workspace() {
                         <button
                           type="button"
                           className="secondary-action"
-                          onClick={() =>
-                            setProductsPageLimit(filteredCatalogProducts.length)
-                          }
+                          onClick={() => setProductsPageLimit(filteredCatalogProducts.length)}
                         >
                           Show All ({filteredCatalogProducts.length})
                         </button>
@@ -1922,6 +1654,42 @@ export default function Workspace() {
               </>
             )}
           </div>
+        )}
+
+        {active === "shades" && (
+          <SuppliesView
+            kind="shade"
+            title="Shade Inventory"
+            subtitle="Live synced with your Shade Inventory Google Sheet tab."
+            items={shadesList}
+            onSaveItem={async (item) => {
+              const res = await saveSupplyItem(item);
+              if (res.ok && res.shades) setShadesList(res.shades);
+            }}
+            onDeleteItem={async (item) => {
+              if (!window.confirm(`Delete "${item.name}" from Shade Inventory?`)) return;
+              const res = await deleteSupplyItem(item);
+              if (res.ok && res.shades) setShadesList(res.shades);
+            }}
+          />
+        )}
+
+        {active === "packaging" && (
+          <SuppliesView
+            kind="packaging"
+            title="Box & Packaging Inventory"
+            subtitle="Live synced with your Packaging box inventory Google Sheet tab."
+            items={packagingList}
+            onSaveItem={async (item) => {
+              const res = await saveSupplyItem(item);
+              if (res.ok && res.packaging) setPackagingList(res.packaging);
+            }}
+            onDeleteItem={async (item) => {
+              if (!window.confirm(`Delete "${item.name}" from Packaging box inventory?`)) return;
+              const res = await deleteSupplyItem(item);
+              if (res.ok && res.packaging) setPackagingList(res.packaging);
+            }}
+          />
         )}
 
         {active === "barcodes" && (
@@ -1941,16 +1709,10 @@ export default function Workspace() {
             <div className="activity-toolbar">
               <div>
                 <span className="panel-eyebrow">INVENTORY MOVEMENTS</span>
-                <h2 style={{ margin: "6px 0 0", fontSize: 20 }}>
-                  Recent Log ({movements.length})
-                </h2>
+                <h2 style={{ margin: "6px 0 0", fontSize: 20 }}>Recent Log ({movements.length})</h2>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  type="button"
-                  className="secondary-action"
-                  onClick={refreshInventory}
-                >
+                <button type="button" className="secondary-action" onClick={refreshInventory}>
                   ↻ Refresh
                 </button>
                 <button
@@ -1966,8 +1728,8 @@ export default function Workspace() {
 
             {movements.length === 0 ? (
               <p style={{ color: "#7a7b6f", fontSize: 13 }}>
-                No stock movements logged yet. Open any product&apos;s landing
-                page or place an Inward PO to log inventory updates.
+                No stock movements logged yet. Open any product&apos;s landing page or place an Inward PO to log
+                inventory updates.
               </p>
             ) : (
               <div className="activity-table-wrap">
@@ -1996,43 +1758,27 @@ export default function Workspace() {
                         </td>
                         <td>
                           <strong>{mv.sku}</strong>
-                          <div style={{ fontSize: 11, color: "#6f7064" }}>
-                            {mv.productTitle}
-                          </div>
+                          <div style={{ fontSize: 11, color: "#6f7064" }}>{mv.productTitle}</div>
                         </td>
                         <td>
-                          <span className={`activity-badge ${mv.action}`}>
-                            {mv.action}
-                          </span>
+                          <span className={`activity-badge ${mv.action}`}>{mv.action}</span>
                         </td>
                         <td style={{ textTransform: "uppercase" }}>
-                          {mv.action === "transfer"
-                            ? `${mv.stage} to ${mv.targetStage}`
-                            : mv.stage}
+                          {mv.action === "transfer" ? `${mv.stage} to ${mv.targetStage}` : mv.stage}
                         </td>
                         <td>
                           <strong>
-                            {mv.action === "in"
-                              ? "+"
-                              : mv.action === "out"
-                                ? "−"
-                                : "⇄"}
+                            {mv.action === "in" ? "+" : mv.action === "out" ? "−" : "⇄"}
                             {mv.quantity}
                           </strong>
                         </td>
                         <td>
                           {mv.reason}
-                          {mv.note && (
-                            <div style={{ fontSize: 11, color: "#777" }}>
-                              {mv.note}
-                            </div>
-                          )}
+                          {mv.note && <div style={{ fontSize: 11, color: "#777" }}>{mv.note}</div>}
                         </td>
                         <td style={{ whiteSpace: "nowrap" }}>
-                          R:{mv.balanceAfter.raw} · P:{mv.balanceAfter.polish} ·
-                          RFD:{mv.balanceAfter.rfd ?? 0} · Rej:
-                          {mv.balanceAfter.reject ?? 0} · RTO:
-                          {mv.balanceAfter.rto ?? 0}
+                          R:{mv.balanceAfter.raw} · P:{mv.balanceAfter.polish} · RFD:{mv.balanceAfter.rfd ?? 0} ·
+                          Rej:{mv.balanceAfter.reject ?? 0} · RTO:{mv.balanceAfter.rto ?? 0}
                         </td>
                       </tr>
                     ))}
@@ -2054,12 +1800,7 @@ export default function Workspace() {
         >
           <div
             className="add-product-dialog"
-            style={
-              {
-                "--origin-x": modalOrigin.x,
-                "--origin-y": modalOrigin.y,
-              } as React.CSSProperties
-            }
+            style={{ "--origin-x": modalOrigin.x, "--origin-y": modalOrigin.y } as React.CSSProperties}
           >
             <div
               style={{
@@ -2072,9 +1813,7 @@ export default function Workspace() {
             >
               <div>
                 <span className="panel-eyebrow">NEW CATALOG ITEM</span>
-                <h2 style={{ fontSize: 22, fontWeight: 500, marginTop: 4 }}>
-                  Add Product &amp; Create QR
-                </h2>
+                <h2 style={{ fontSize: 22, fontWeight: 500, marginTop: 4 }}>Add Product &amp; Create QR</h2>
               </div>
               <button
                 type="button"
@@ -2146,9 +1885,7 @@ export default function Workspace() {
                   marginBottom: 10,
                 }}
               >
-                <span className="panel-eyebrow">
-                  VARIANTS &amp; SKUS ({newProdVariants.length})
-                </span>
+                <span className="panel-eyebrow">VARIANTS &amp; SKUS ({newProdVariants.length})</span>
                 <button
                   type="button"
                   className="secondary-action"
@@ -2177,9 +1914,7 @@ export default function Workspace() {
                           type="text"
                           placeholder="e.g. Drum Shade / Large"
                           value={row.label}
-                          onChange={(e) =>
-                            updateDraftVariantRow(row.id, "label", e.target.value)
-                          }
+                          onChange={(e) => updateDraftVariantRow(row.id, "label", e.target.value)}
                         />
                       </div>
 
@@ -2189,9 +1924,7 @@ export default function Workspace() {
                           type="text"
                           placeholder="e.g. MZ-TL-112-DRM"
                           value={row.sku}
-                          onChange={(e) =>
-                            updateDraftVariantRow(row.id, "sku", e.target.value)
-                          }
+                          onChange={(e) => updateDraftVariantRow(row.id, "sku", e.target.value)}
                         />
                       </div>
 
@@ -2201,9 +1934,7 @@ export default function Workspace() {
                           type="url"
                           placeholder="Uses main image if blank"
                           value={row.image}
-                          onChange={(e) =>
-                            updateDraftVariantRow(row.id, "image", e.target.value)
-                          }
+                          onChange={(e) => updateDraftVariantRow(row.id, "image", e.target.value)}
                         />
                       </div>
                     </div>
@@ -2264,7 +1995,7 @@ export default function Workspace() {
       <nav
         className="mobile-bottom-nav"
         aria-label="Primary mobile navigation"
-        style={{ gridTemplateColumns: "repeat(5, 1fr)" }}
+        style={{ gridTemplateColumns: "repeat(7, 1fr)" }}
       >
         {sections.map((item) => (
           <button
