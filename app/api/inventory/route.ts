@@ -197,6 +197,7 @@ type POItemInput = {
   sku: string;
   orderedQty: number;
   receivedQty: number;
+  customSize?: string;
 };
 
 function slugifyHandle(text: string): string {
@@ -635,6 +636,7 @@ export async function POST(request: Request) {
         String(body.sellerName || "").trim() || "Workshop / Vendor";
       const orderType = (body.orderType || "Bulk Restock") as POOrderType;
       const orderDate = String(body.orderDate || todayIso).trim();
+      const deliveryDate = String(body.deliveryDate || "").trim() || undefined;
       const initialStatus = (body.initialStatus ||
         "Incoming (Pending)") as string;
       const receivedDateInput = String(body.receivedDate || todayIso).trim();
@@ -670,7 +672,9 @@ export async function POST(request: Request) {
           id: `po_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           poNumber: basePoNumber,
           orderDate,
+          deliveryDate,
           receivedDate: recDate,
+          customSize: String(item.customSize || "").trim() || undefined,
           category: item.category || "Product",
           productHandle: item.productHandle,
           itemName: item.itemName,
@@ -830,6 +834,81 @@ export async function POST(request: Request) {
         movement: mv,
         stock: store.stock,
         movements: store.movements.slice(0, 200),
+        purchaseOrders: store.purchaseOrders.slice(0, 300),
+        mode,
+      });
+    }
+
+
+    // -------------------------------------------------------------------------
+    // BRANCH: Edit Existing PO (every field editable)
+    // -------------------------------------------------------------------------
+    if (body.kind === "edit_po") {
+      const poId = String(body.poId || "").trim();
+      const idx = store.purchaseOrders.findIndex((p) => p.id === poId);
+      if (idx === -1) {
+        return NextResponse.json({ error: "PO not found." }, { status: 404 });
+      }
+      const existing = store.purchaseOrders[idx];
+      const nextOrderedQty = Math.max(
+        1,
+        Math.floor(Number(body.orderedQty ?? existing.orderedQty) || 1)
+      );
+      const nextReceivedQty = Math.min(
+        nextOrderedQty,
+        Math.max(0, Math.floor(Number(body.receivedQty ?? existing.receivedQty) || 0))
+      );
+      const nextStatus: POStatus =
+        body.status === "Received" || body.status === "Partial Fulfilled" || body.status === "Pending"
+          ? body.status
+          : nextReceivedQty >= nextOrderedQty
+            ? "Received"
+            : nextReceivedQty > 0
+              ? "Partial Fulfilled"
+              : "Pending";
+
+      const updatedPO: PurchaseOrder = {
+        ...existing,
+        poNumber: String(body.poNumber ?? existing.poNumber).trim() || existing.poNumber,
+        orderDate: String(body.orderDate ?? existing.orderDate).trim() || existing.orderDate,
+        deliveryDate:
+          body.deliveryDate !== undefined
+            ? String(body.deliveryDate || "").trim() || undefined
+            : existing.deliveryDate,
+        receivedDate:
+          body.receivedDate !== undefined
+            ? String(body.receivedDate || "").trim() || undefined
+            : existing.receivedDate,
+        category: (body.category || existing.category) as POCategory,
+        itemName: String(body.itemName ?? existing.itemName).trim() || existing.itemName,
+        variantLabel: String(body.variantLabel ?? existing.variantLabel).trim() || existing.variantLabel,
+        customSize:
+          body.customSize !== undefined
+            ? String(body.customSize || "").trim() || undefined
+            : existing.customSize,
+        sku: String(body.sku ?? existing.sku).trim(),
+        sellerName: String(body.sellerName ?? existing.sellerName).trim(),
+        orderType: (body.orderType || existing.orderType) as POOrderType,
+        orderedQty: nextOrderedQty,
+        receivedQty: nextReceivedQty,
+        status: nextStatus,
+        note:
+          body.note !== undefined
+            ? String(body.note || "").trim() || undefined
+            : existing.note,
+        updatedAt: now,
+      };
+
+      store.purchaseOrders[idx] = updatedPO;
+
+      const mode = await writeStore(store, {
+        action: "edit_po",
+        po: updatedPO,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        po: updatedPO,
         purchaseOrders: store.purchaseOrders.slice(0, 300),
         mode,
       });

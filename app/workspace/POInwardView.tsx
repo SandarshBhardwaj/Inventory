@@ -15,6 +15,7 @@ import {
   deletePurchaseOrder,
   receivePurchaseOrder,
   resolveVariantStock,
+  updatePurchaseOrder,
   type SupplyItem,
 } from "../../lib/inventoryClient";
 
@@ -99,6 +100,11 @@ export default function POInwardView({
   const [orderType, setOrderType] = useState<POOrderType>("Bulk Restock");
   const [quantity, setQuantity] = useState<number>(10);
   const [orderDate, setOrderDate] = useState<string>(todayIso);
+  const [deliveryDate, setDeliveryDate] = useState<string>("");
+  const [showCustomSize, setShowCustomSize] = useState<boolean>(false);
+  const [customSizeValue, setCustomSizeValue] = useState<string>("");
+  const [editingPo, setEditingPo] = useState<PurchaseOrder | null>(null);
+  const [editSaving, setEditSaving] = useState<boolean>(false);
   const [initialStatus, setInitialStatus] = useState<
     "Incoming (Pending)" | "Received" | "Partial Fulfilled"
   >("Incoming (Pending)");
@@ -291,6 +297,7 @@ export default function POInwardView({
       sellerName: sellerName.trim() || "Workshop / Vendor",
       orderType,
       orderDate,
+      deliveryDate: deliveryDate || undefined,
       initialStatus,
       receivedDate:
         initialStatus === "Incoming (Pending)" ? undefined : receivedDate,
@@ -304,6 +311,7 @@ export default function POInwardView({
         sku: l.sku,
         orderedQty: l.orderedQty,
         receivedQty: l.receivedQty,
+        customSize: customSizeValue.trim() || undefined,
       })),
     });
     setSubmitting(false);
@@ -443,6 +451,7 @@ export default function POInwardView({
   const filteredPOs = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
     return purchaseOrders.filter((po) => {
+      if (po.category !== category) return false;
       if (tableFilter !== "All" && po.status !== tableFilter) return false;
       if (!q) return true;
       return (
@@ -452,7 +461,7 @@ export default function POInwardView({
         po.sellerName.toLowerCase().includes(q)
       );
     });
-  }, [purchaseOrders, tableFilter, tableSearch]);
+  }, [purchaseOrders, category, tableFilter, tableSearch]);
 
   const isReceiveFieldsEnabled = initialStatus !== "Incoming (Pending)";
 
@@ -606,7 +615,24 @@ export default function POInwardView({
               </div>
 
               <div className="po-field">
-                <label>VARIANT / SIZE / SKU</label>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <label>VARIANT / SIZE / SKU</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomSize((v) => !v)}
+                    style={{
+                      border: 0,
+                      background: "transparent",
+                      color: "#8b5e34",
+                      fontSize: 10.5,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      padding: 0,
+                    }}
+                  >
+                    {showCustomSize ? "Close custom" : "+ Custom size"}
+                  </button>
+                </div>
                 {selectedProduct ? (
                   <select
                     value={selectedVariantId}
@@ -630,6 +656,15 @@ export default function POInwardView({
                     disabled
                     value="Type an item name to choose variant & SKU"
                     className="po-disabled-input"
+                  />
+                )}
+                {showCustomSize && (
+                  <input
+                    type="text"
+                    placeholder="Enter custom size / variant (e.g. 15×15×10 in or Custom Drum)"
+                    value={customSizeValue}
+                    onChange={(e) => setCustomSizeValue(e.target.value)}
+                    style={{ marginTop: 6 }}
                   />
                 )}
               </div>
@@ -771,7 +806,15 @@ export default function POInwardView({
             </div>
           </div>
 
-          <div className="po-row-2">
+          <div className="po-row-3">
+            <div className="po-field">
+              <label>EXPECTED DELIVERY DATE</label>
+              <input
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+              />
+            </div>
             <div className="po-field">
               <label>RECEIVED DATE</label>
               <input
@@ -936,7 +979,7 @@ export default function POInwardView({
       <section className="po-table-card">
         <div className="po-table-header">
           <div>
-            <h2>Incoming PO Orders (Stock Inward)</h2>
+            <h2>Incoming PO Orders — {category === "Shades" ? "PO Intake Shades" : category === "Packaging" ? "PO Intake Packaging" : "Incoming PO"}</h2>
             <p>
               Bulk purchase orders placed here increase Raw inventory when
               marked received.
@@ -989,6 +1032,7 @@ export default function POInwardView({
                   <th>SELLER / VENDOR</th>
                   <th>QTY ADDED</th>
                   <th>STATUS</th>
+                  <th>DELIVERY DATE</th>
                   <th>RECEIVED DATE</th>
                   <th>ACTION</th>
                 </tr>
@@ -1034,6 +1078,11 @@ export default function POInwardView({
                         </span>
                       </td>
                       <td style={{ whiteSpace: "nowrap" }}>
+                        {po.deliveryDate
+                          ? formatDisplayDate(po.deliveryDate)
+                          : "—"}
+                      </td>
+                      <td style={{ whiteSpace: "nowrap" }}>
                         {po.receivedDate
                           ? formatDisplayDate(po.receivedDate)
                           : "—"}
@@ -1068,6 +1117,14 @@ export default function POInwardView({
                               Stock Updated
                             </span>
                           )}
+                          <button
+                            type="button"
+                            className="secondary-action"
+                            style={{ height: 32, padding: "0 10px", fontSize: 11 }}
+                            onClick={() => setEditingPo({ ...po })}
+                          >
+                            Edit
+                          </button>
                           <button
                             type="button"
                             className="po-btn-delete"
@@ -1153,6 +1210,140 @@ export default function POInwardView({
                   disabled={submitting}
                 >
                   Confirm Partial Inward
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* FULL EDIT EXISTING PO MODAL */}
+      {editingPo && (
+        <div className="label-preview-modal" role="dialog" aria-modal="true" style={{ padding: 16, overflowY: "auto" }}>
+          <div className="add-product-dialog">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 14 }}>
+              <div>
+                <span className="panel-eyebrow">EDIT PURCHASE ORDER · {editingPo.category.toUpperCase()}</span>
+                <h3 style={{ fontFamily: "var(--font-display)", fontSize: 22, fontWeight: 400, marginTop: 4 }}>
+                  {editingPo.poNumber}
+                </h3>
+              </div>
+              <button type="button" className="drilldown-close-btn" onClick={() => setEditingPo(null)}>
+                Close ×
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!editingPo || editSaving) return;
+                setEditSaving(true);
+                const res = await updatePurchaseOrder({
+                  poId: editingPo.id,
+                  poNumber: editingPo.poNumber,
+                  orderDate: editingPo.orderDate,
+                  deliveryDate: editingPo.deliveryDate || "",
+                  receivedDate: editingPo.receivedDate || "",
+                  category: editingPo.category,
+                  itemName: editingPo.itemName,
+                  variantLabel: editingPo.variantLabel,
+                  customSize: editingPo.customSize || "",
+                  sku: editingPo.sku,
+                  sellerName: editingPo.sellerName,
+                  orderType: editingPo.orderType,
+                  orderedQty: editingPo.orderedQty,
+                  receivedQty: editingPo.receivedQty,
+                  status: editingPo.status,
+                  note: editingPo.note || "",
+                });
+                setEditSaving(false);
+                if (!res.ok) {
+                  setBanner({ type: "error", text: res.error || "Could not save PO changes." });
+                  return;
+                }
+                if (res.purchaseOrders) onDataUpdated({ purchaseOrders: res.purchaseOrders });
+                setEditingPo(null);
+                setBanner({ type: "success", text: `Updated ${editingPo.poNumber}.` });
+              }}
+            >
+              <div className="po-row-2">
+                <div className="po-field">
+                  <label>PO NUMBER</label>
+                  <input value={editingPo.poNumber} onChange={(e) => setEditingPo({ ...editingPo, poNumber: e.target.value })} />
+                </div>
+                <div className="po-field">
+                  <label>SELLER / VENDOR</label>
+                  <input value={editingPo.sellerName} onChange={(e) => setEditingPo({ ...editingPo, sellerName: e.target.value })} />
+                </div>
+              </div>
+
+              <div className="po-row-2">
+                <div className="po-field">
+                  <label>ITEM NAME</label>
+                  <input value={editingPo.itemName} onChange={(e) => setEditingPo({ ...editingPo, itemName: e.target.value })} />
+                </div>
+                <div className="po-field">
+                  <label>SKU</label>
+                  <input value={editingPo.sku} onChange={(e) => setEditingPo({ ...editingPo, sku: e.target.value })} />
+                </div>
+              </div>
+
+              <div className="po-row-2">
+                <div className="po-field">
+                  <label>VARIANT / TYPE</label>
+                  <input value={editingPo.variantLabel} onChange={(e) => setEditingPo({ ...editingPo, variantLabel: e.target.value })} />
+                </div>
+                <div className="po-field">
+                  <label>CUSTOM SIZE</label>
+                  <input value={editingPo.customSize || ""} onChange={(e) => setEditingPo({ ...editingPo, customSize: e.target.value })} placeholder="e.g. 12×12×9 in" />
+                </div>
+              </div>
+
+              <div className="po-row-3" style={{ marginBottom: 12 }}>
+                <div className="po-field">
+                  <label>ORDER DATE</label>
+                  <input type="date" value={editingPo.orderDate || ""} onChange={(e) => setEditingPo({ ...editingPo, orderDate: e.target.value })} />
+                </div>
+                <div className="po-field">
+                  <label>EXPECTED DELIVERY DATE</label>
+                  <input type="date" value={editingPo.deliveryDate || ""} onChange={(e) => setEditingPo({ ...editingPo, deliveryDate: e.target.value })} />
+                </div>
+                <div className="po-field">
+                  <label>RECEIVED DATE</label>
+                  <input type="date" value={editingPo.receivedDate || ""} onChange={(e) => setEditingPo({ ...editingPo, receivedDate: e.target.value })} />
+                </div>
+              </div>
+
+              <div className="po-row-3" style={{ marginBottom: 12 }}>
+                <div className="po-field">
+                  <label>ORDERED QTY</label>
+                  <input type="number" min={1} value={editingPo.orderedQty} onChange={(e) => setEditingPo({ ...editingPo, orderedQty: Math.max(1, parseInt(e.target.value, 10) || 1) })} />
+                </div>
+                <div className="po-field">
+                  <label>RECEIVED QTY</label>
+                  <input type="number" min={0} max={editingPo.orderedQty} value={editingPo.receivedQty} onChange={(e) => setEditingPo({ ...editingPo, receivedQty: Math.max(0, parseInt(e.target.value, 10) || 0) })} />
+                </div>
+                <div className="po-field">
+                  <label>STATUS</label>
+                  <select value={editingPo.status} onChange={(e) => setEditingPo({ ...editingPo, status: e.target.value as "Pending" | "Partial Fulfilled" | "Received" })}>
+                    <option value="Pending">Pending</option>
+                    <option value="Partial Fulfilled">Partial Fulfilled</option>
+                    <option value="Received">Received</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="po-field">
+                <label>NOTE</label>
+                <input value={editingPo.note || ""} onChange={(e) => setEditingPo({ ...editingPo, note: e.target.value })} />
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+                <button type="button" className="secondary-action" onClick={() => setEditingPo(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="primary-action" disabled={editSaving}>
+                  {editSaving ? "Saving..." : "Save Changes"}
                 </button>
               </div>
             </form>

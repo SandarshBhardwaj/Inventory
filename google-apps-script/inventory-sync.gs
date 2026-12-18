@@ -1,5 +1,5 @@
 /**
- * MAZIA Inventory — Google Sheets Backend (v3)
+ * MAZIA Inventory — Google Sheets Backend (v4)
  * Stage tabs (Col A=Name, B=Variant, C=SKU, D=Finish, E=Dimensions, F=Total Qty, G=Status):
  *   - Raw:       "Raw Inventory"
  *   - Polish:    "Polish product Inventory"
@@ -9,8 +9,10 @@
  * Supply tabs (same A:G format):
  *   - Shades:    "Shade Inventory"
  *   - Packaging: "Packaging box inventory"
- * PO tab (A=Date, B=PO#, C=Item, D=Variant, E=SKU, F=Vendor, G=Qty Added, H=Status):
- *   - "Incoming PO"
+ * PO tabs:
+ *   - Product:   "Incoming PO"          (A=Date, B=PO#, C=Item, D=Variant, E=SKU, F=Vendor, G=Qty Added, H=Status, I=Delivery Date, J=Received Date)
+ *   - Shades:    "PO Intake Shades"     (A=Date, B=PO#, C=Shade Name, D=Shade Type, E=Size, F=SKU, G=Vendor, H=Qty Added, I=Status, J=Delivery Date, K=Received Date)
+ *   - Packaging: "PO Intake Packaging"  (A=Date, B=PO#, C=Item Name, D=Variant/Type, E=Size, F=SKU, G=Vendor, H=Qty Added, I=Status, J=Delivery Date, K=Received Date)
  */
 
 const STAGE_TABS = {
@@ -23,7 +25,9 @@ const STAGE_TABS = {
 
 const SHADE_SHEET_NAME = "Shade Inventory";
 const PACKAGING_SHEET_NAME = "Packaging box inventory";
-const PO_SHEET_NAME = "Incoming PO";
+const PO_PRODUCT_SHEET = "Incoming PO";
+const PO_SHADE_SHEET = "PO Intake Shades";
+const PO_PACKAGING_SHEET = "PO Intake Packaging";
 const STOCK_SHEET_NAME = "Inventory_Stock";
 const LOG_SHEET_NAME = "Inventory_Movements";
 
@@ -47,6 +51,21 @@ function computeStatus(qty) {
   if (qty <= 0) return "Out of Stock";
   if (qty <= 5) return "Low Stock";
   return "In Stock";
+}
+
+function formatDateCell(val) {
+  if (!val) return "";
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, "Asia/Kolkata", "yyyy-MM-dd");
+  }
+  return String(val).trim();
+}
+
+function normalizePOStatus(raw) {
+  const s = String(raw || "Pending").trim().toLowerCase();
+  if (s.includes("partial")) return "Partial Fulfilled";
+  if (s.includes("receiv")) return "Received";
+  return "Pending";
 }
 
 function readSupplySheet(ss, name, kind) {
@@ -75,6 +94,138 @@ function readSupplySheet(ss, name, kind) {
   return out;
 }
 
+function readProductPOs(ss) {
+  const sheet = ss.getSheetByName(PO_PRODUCT_SHEET);
+  if (!sheet) return [];
+  const values = sheet.getDataRange().getValues();
+  const out = [];
+  for (let i = values.length - 1; i >= 1 && out.length < 300; i--) {
+    const r = values[i];
+    const itemName = String(r[2] || "").trim();
+    const poNum = String(r[1] || "").trim();
+    if (!itemName && !poNum) continue;
+    const qty = Math.max(0, Number(r[6]) || 0);
+    const status = normalizePOStatus(r[7]);
+    const orderDate = formatDateCell(r[0]);
+    const deliveryDate = formatDateCell(r[8]) || undefined;
+    const receivedDate = formatDateCell(r[9]) || (status === "Received" ? orderDate : undefined);
+    out.push({
+      id: "po_prod_" + (i + 1),
+      poNumber: poNum || ("ROW-" + (i + 1)),
+      orderDate: orderDate,
+      deliveryDate: deliveryDate,
+      receivedDate: receivedDate,
+      category: "Product",
+      itemName: itemName,
+      variantLabel: String(r[3] || "Default Title").trim(),
+      sku: String(r[4] || "").trim(),
+      sellerName: String(r[5] || "").trim(),
+      orderType: "Bulk Restock",
+      orderedQty: qty,
+      receivedQty: status === "Received" ? qty : 0,
+      status: status,
+      variantId: "",
+      productHandle: "",
+      updatedAt: orderDate,
+      createdAt: orderDate,
+    });
+  }
+  return out;
+}
+
+function readTypedPOs(ss, sheetName, category, idPrefix) {
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet) return [];
+  const values = sheet.getDataRange().getValues();
+  const out = [];
+  for (let i = values.length - 1; i >= 1 && out.length < 300; i--) {
+    const r = values[i];
+    const itemName = String(r[2] || "").trim();
+    const poNum = String(r[1] || "").trim();
+    if (!itemName && !poNum) continue;
+    const qty = Math.max(0, Number(r[7]) || 0);
+    const status = normalizePOStatus(r[8]);
+    const orderDate = formatDateCell(r[0]);
+    const shadeType = String(r[3] || "").trim();
+    const size = String(r[4] || "").trim();
+    const deliveryDate = formatDateCell(r[9]) || undefined;
+    const receivedDate = formatDateCell(r[10]) || (status === "Received" ? orderDate : undefined);
+    out.push({
+      id: idPrefix + (i + 1),
+      poNumber: poNum || ("ROW-" + (i + 1)),
+      orderDate: orderDate,
+      deliveryDate: deliveryDate,
+      receivedDate: receivedDate,
+      category: category,
+      itemName: itemName,
+      variantLabel: shadeType || category,
+      customSize: size || undefined,
+      sku: String(r[5] || "").trim(),
+      sellerName: String(r[6] || "").trim(),
+      orderType: "Bulk Restock",
+      orderedQty: qty,
+      receivedQty: status === "Received" ? qty : 0,
+      status: status,
+      variantId: "",
+      productHandle: "",
+      updatedAt: orderDate,
+      createdAt: orderDate,
+    });
+  }
+  return out;
+}
+
+function upsertPORowByCategory(ss, po) {
+  const cat = String(po.category || "Product");
+  const isShade = cat === "Shades";
+  const isPkg = cat === "Packaging";
+  const sheetName = isShade ? PO_SHADE_SHEET : isPkg ? PO_PACKAGING_SHEET : PO_PRODUCT_SHEET;
+  const headers = isShade
+    ? ["Date", "PO Number", "Shade Name", "Shade Type", "Size", "SKU", "Seller / Vendor", "Qty Added", "Status", "Delivery Date", "Received Date"]
+    : isPkg
+      ? ["Date", "PO Number", "Item Name", "Variant / Type", "Size", "SKU", "Seller / Vendor", "Qty Added", "Status", "Delivery Date", "Received Date"]
+      : ["Date", "PO Number", "Item Name", "Variant / Option", "SKU", "Seller / Vendor", "Qty Added", "Status", "Delivery Date", "Received Date"];
+
+  const sheet = getOrCreateSheet(ss, sheetName, headers);
+  const rowValues = (isShade || isPkg)
+    ? [
+        po.orderDate || "",
+        po.poNumber || "",
+        po.itemName || "",
+        po.variantLabel || "",
+        po.customSize || "",
+        po.sku || "",
+        po.sellerName || "",
+        Number(po.orderedQty) || 0,
+        po.status || "Pending",
+        po.deliveryDate || "",
+        po.receivedDate || "",
+      ]
+    : [
+        po.orderDate || "",
+        po.poNumber || "",
+        po.itemName || "",
+        po.variantLabel || "Default Title",
+        po.sku || "",
+        po.sellerName || "",
+        Number(po.orderedQty) || 0,
+        po.status || "Pending",
+        po.deliveryDate || "",
+        po.receivedDate || "",
+      ];
+
+  const poId = String(po.id || "");
+  const matchPrefix = isShade ? "po_shd_" : isPkg ? "po_pkg_" : "po_prod_";
+  if (poId.indexOf(matchPrefix) === 0) {
+    const rowIdx = Number(poId.replace(matchPrefix, ""));
+    if (rowIdx >= 2) {
+      sheet.getRange(rowIdx, 1, 1, rowValues.length).setValues([rowValues]);
+      return;
+    }
+  }
+  sheet.appendRow(rowValues);
+}
+
 function upsertSupplyRow(ss, sheetName, item) {
   const sheet = getOrCreateSheet(ss, sheetName, [
     "Product Name", "Variant / Option", "SKU", "Finish", "Dimensions", "Total Quantity", "Stock Status"
@@ -83,30 +234,16 @@ function upsertSupplyRow(ss, sheetName, item) {
   const targetSku = String(item.sku || "").trim().toLowerCase();
   const targetName = String(item.name || "").trim().toLowerCase();
   let foundRow = -1;
-
   for (let i = 1; i < data.length; i++) {
     const rowSku = String(data[i][2] || "").trim().toLowerCase();
     const rowName = String(data[i][0] || "").trim().toLowerCase();
     if (targetSku && rowSku === targetSku) { foundRow = i + 1; break; }
     if (!targetSku && targetName && rowName === targetName) { foundRow = i + 1; break; }
   }
-
   const qty = Math.max(0, Number(item.qty) || 0);
-  const rowValues = [
-    item.name || "",
-    item.variant || "",
-    item.sku || "",
-    item.finish || "",
-    item.dimensions || "",
-    qty,
-    computeStatus(qty),
-  ];
-
-  if (foundRow > 0) {
-    sheet.getRange(foundRow, 1, 1, rowValues.length).setValues([rowValues]);
-  } else {
-    sheet.appendRow(rowValues);
-  }
+  const rowValues = [item.name || "", item.variant || "", item.sku || "", item.finish || "", item.dimensions || "", qty, computeStatus(qty)];
+  if (foundRow > 0) sheet.getRange(foundRow, 1, 1, rowValues.length).setValues([rowValues]);
+  else sheet.appendRow(rowValues);
 }
 
 function deleteSupplyRow(ss, sheetName, sku, name) {
@@ -118,10 +255,7 @@ function deleteSupplyRow(ss, sheetName, sku, name) {
   for (let i = data.length - 1; i >= 1; i--) {
     const rSku = String(data[i][2] || "").trim().toLowerCase();
     const rName = String(data[i][0] || "").trim().toLowerCase();
-    if ((tSku && rSku === tSku) || (!tSku && tName && rName === tName)) {
-      sheet.deleteRow(i + 1);
-      break;
-    }
+    if ((tSku && rSku === tSku) || (!tSku && tName && rName === tName)) { sheet.deleteRow(i + 1); break; }
   }
 }
 
@@ -174,69 +308,19 @@ function doGet(e) {
     const r = logValues[i];
     if (!r[0]) continue;
     movements.push({
-      id: String(r[0]),
-      timestamp: String(r[1]),
-      sku: String(r[2]),
-      productTitle: String(r[3]),
-      variantLabel: String(r[4]),
-      action: String(r[5]),
-      stage: String(r[6]),
-      targetStage: r[7] ? String(r[7]) : undefined,
-      quantity: Number(r[8]) || 0,
-      reason: String(r[9] || ""),
-      note: r[10] ? String(r[10]) : undefined,
-      balanceAfter: {
-        raw: Number(r[11]) || 0,
-        polish: Number(r[12]) || 0,
-        rfd: Number(r[13]) || 0,
-        reject: Number(r[14]) || 0,
-        rto: Number(r[15]) || 0,
-      },
-      variantId: String(r[16] || ""),
-      productHandle: String(r[17] || ""),
+      id: String(r[0]), timestamp: String(r[1]), sku: String(r[2]), productTitle: String(r[3]),
+      variantLabel: String(r[4]), action: String(r[5]), stage: String(r[6]),
+      targetStage: r[7] ? String(r[7]) : undefined, quantity: Number(r[8]) || 0,
+      reason: String(r[9] || ""), note: r[10] ? String(r[10]) : undefined,
+      balanceAfter: { raw: Number(r[11]) || 0, polish: Number(r[12]) || 0, rfd: Number(r[13]) || 0, reject: Number(r[14]) || 0, rto: Number(r[15]) || 0 },
+      variantId: String(r[16] || ""), productHandle: String(r[17] || ""),
     });
   }
 
-  const purchaseOrders = [];
-  const poSheet = ss.getSheetByName(PO_SHEET_NAME);
-  if (poSheet) {
-    const poValues = poSheet.getDataRange().getValues();
-    for (let i = poValues.length - 1; i >= 1 && purchaseOrders.length < 300; i--) {
-      const r = poValues[i];
-      const itemName = String(r[2] || "").trim();
-      const poNum = String(r[1] || "").trim();
-      if (!itemName && !poNum) continue;
-      const qty = Math.max(0, Number(r[6]) || 0);
-      const rawStatus = String(r[7] || "Received").trim();
-      const normalizedStatus =
-        rawStatus.toLowerCase().includes("partial") ? "Partial Fulfilled"
-        : rawStatus.toLowerCase().includes("pending") || rawStatus.toLowerCase().includes("incoming") ? "Pending"
-        : "Received";
-      const dateStr = r[0] instanceof Date ? Utilities.formatDate(r[0], "Asia/Kolkata", "yyyy-MM-dd") : String(r[0] || "").trim();
-      const sku = String(r[4] || "").trim();
-      const s = (itemName + " " + sku).toLowerCase();
-      const cat = s.includes("shade") || s.includes("shd") ? "Shades" : s.includes("box") || s.includes("pkg") ? "Packaging" : "Product";
-      purchaseOrders.push({
-        id: "po_row_" + (i + 1),
-        poNumber: poNum || ("ROW-" + (i + 1)),
-        orderDate: dateStr,
-        receivedDate: normalizedStatus === "Received" ? dateStr : undefined,
-        category: cat,
-        itemName: itemName,
-        variantLabel: String(r[3] || "Default Title").trim(),
-        sku: sku,
-        sellerName: String(r[5] || "").trim(),
-        orderType: "Bulk Restock",
-        orderedQty: qty,
-        receivedQty: normalizedStatus === "Received" ? qty : 0,
-        status: normalizedStatus,
-        variantId: "",
-        productHandle: "",
-        updatedAt: dateStr,
-        createdAt: dateStr,
-      });
-    }
-  }
+  const purchaseOrders = []
+    .concat(readProductPOs(ss))
+    .concat(readTypedPOs(ss, PO_SHADE_SHEET, "Shades", "po_shd_"))
+    .concat(readTypedPOs(ss, PO_PACKAGING_SHEET, "Packaging", "po_pkg_"));
 
   return ContentService
     .createTextOutput(JSON.stringify({ stock, movements, purchaseOrders, shades, packaging }))
@@ -271,6 +355,24 @@ function doPost(e) {
     "Variant ID", "Product Handle"
   ]);
   const now = new Date().toISOString();
+
+  if (payload.action === "create_po" && Array.isArray(payload.purchaseOrders)) {
+    for (let i = 0; i < payload.purchaseOrders.length; i++) {
+      upsertPORowByCategory(ss, payload.purchaseOrders[i]);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (payload.action === "edit_po" && payload.po) {
+    upsertPORowByCategory(ss, payload.po);
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (payload.action === "receive_po" && payload.po) {
+    upsertPORowByCategory(ss, payload.po);
+    if (payload.balance) upsertStockRow(stockSheet, payload.variantId, payload.sku, payload.productTitle, payload.variantLabel, payload.balance, now);
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  }
 
   if (payload.action === "upsert_supply" && payload.item) {
     const targetSheet = payload.item.kind === "packaging" ? PACKAGING_SHEET_NAME : SHADE_SHEET_NAME;

@@ -114,7 +114,9 @@ export type PurchaseOrder = {
   id: string;
   poNumber: string;
   orderDate: string;
+  deliveryDate?: string;
   receivedDate?: string;
+  customSize?: string;
   category: POCategory;
   productHandle: string;
   itemName: string;
