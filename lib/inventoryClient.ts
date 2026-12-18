@@ -913,3 +913,45 @@ export async function updatePurchaseOrder(params: {
     return { ok: false, error: "Network error — could not update PO." };
   }
 }
+export function computeSetInventory(
+  product: { variants: CatalogVariant[] },
+  setVariant: CatalogVariant,
+  stockMap: Record<string, VariantInventory>
+): VariantInventory {
+  const isSet =
+    /\bSET\b/i.test(setVariant.scanCode) ||
+    /\bset\s+of\b/i.test(setVariant.label);
+  if (!isSet) return resolveVariantStock(stockMap, setVariant);
+
+  const components = product.variants.filter(
+    (v) =>
+      v.id !== setVariant.id &&
+      !/\bSET\b/i.test(v.scanCode) &&
+      !/\bset\s+of\b/i.test(v.label)
+  );
+  if (components.length < 2) return resolveVariantStock(stockMap, setVariant);
+
+  const stocks = components.map((v) => resolveVariantStock(stockMap, v));
+  return {
+    raw: Math.min(...stocks.map((s) => s.raw)),
+    polish: Math.min(...stocks.map((s) => s.polish)),
+    rfd: Math.min(...stocks.map((s) => s.rfd)),
+    reject: Math.min(...stocks.map((s) => s.reject)),
+    rto: Math.min(...stocks.map((s) => s.rto)),
+  };
+}
+
+export function resolveVariantDimensions(
+  dimensionsMap: Record<string, string> | undefined,
+  variant: CatalogVariant
+): string {
+  if (!dimensionsMap) return "";
+  const exact =
+    (variant.cleanSku && dimensionsMap[variant.cleanSku]) ||
+    dimensionsMap[variant.scanCode];
+  if (exact) return exact;
+
+  const rawSku = (variant.cleanSku || variant.scanCode || "").toUpperCase();
+  const baseSku = rawSku.replace(/-(DRM|TPR|DRUM|TAPER)$/i, "");
+  return (baseSku && dimensionsMap[baseSku]) || "";
+}
