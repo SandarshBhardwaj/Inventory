@@ -774,3 +774,62 @@ export async function deleteVariantFromProduct(params: {
     return { ok: false, error: "Network error — could not delete variant." };
   }
 }
+export async function updatePurchaseOrder(params: {
+  poId: string;
+  poNumber: string;
+  orderDate: string;
+  deliveryDate?: string;
+  receivedDate?: string;
+  category: POCategory;
+  itemName: string;
+  variantLabel: string;
+  customSize?: string;
+  sku: string;
+  sellerName: string;
+  orderType: POOrderType;
+  orderedQty: number;
+  receivedQty: number;
+  status: "Pending" | "Partial Fulfilled" | "Received";
+  note?: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  purchaseOrders?: PurchaseOrder[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "edit_po", ...params }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Could not update PO." };
+    }
+    const cached = readLocalInventoryCache();
+    const nextPOs = Array.isArray(data.purchaseOrders)
+      ? data.purchaseOrders
+      : cached.purchaseOrders.map((p) => (p.id === params.poId ? { ...p, ...data.po } : p));
+    writeLocalCache(
+      cached.stock,
+      cached.movements,
+      nextPOs,
+      cached.customProducts,
+      cached.variantOverrides,
+      cached.deletedHandles
+    );
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      stock: cached.stock,
+      movements: cached.movements,
+      purchaseOrders: nextPOs,
+      customProducts: cached.customProducts,
+      variantOverrides: cached.variantOverrides,
+      deletedHandles: cached.deletedHandles,
+      timestamp: Date.now(),
+    });
+    return { ok: true, purchaseOrders: nextPOs };
+  } catch {
+    return { ok: false, error: "Network error — could not update PO." };
+  }
+}
