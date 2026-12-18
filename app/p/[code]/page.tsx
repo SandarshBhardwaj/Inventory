@@ -726,7 +726,7 @@ function ProductLandingContent() {
 
             <div className="portal-variants">
               {product.variants.map((v) => {
-                const vStock = resolveVariantStock(stockMap, v);
+              const vStock = computeSetInventory(product, v, stockMap);
                 const isSelected = v.id === selectedVariant.id;
                 return (
                   <button
