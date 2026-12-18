@@ -28,6 +28,8 @@ type InventoryStore = {
   deletedHandles: string[];
   extraVariants: Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>;
   deletedVariantIds: string[];
+  shades: Record<string, unknown>[];
+  packaging: Record<string, unknown>[];
 };
 
 const STORE_PATH = path.join(process.cwd(), "data", "inventory-store.json");
@@ -42,6 +44,8 @@ let memoryStore: InventoryStore = {
   deletedHandles: [],
   extraVariants: {},
   deletedVariantIds: [],
+  shades: [],
+  packaging: [],
 };
 
 const ALLOWED_TRANSITIONS: Record<StageKey, StageKey[]> = {
@@ -89,6 +93,8 @@ async function readStore(): Promise<{
           deletedVariantIds: Array.isArray(data.deletedVariantIds)
             ? data.deletedVariantIds
             : memoryStore.deletedVariantIds,
+          shades: Array.isArray(data.shades) ? data.shades : memoryStore.shades,
+          packaging: Array.isArray(data.packaging) ? data.packaging : memoryStore.packaging,
         };
         memoryStore = store;
         return { store, mode: "google-sheets" };
@@ -127,6 +133,8 @@ async function readStore(): Promise<{
       deletedVariantIds: Array.isArray(parsed.deletedVariantIds)
         ? parsed.deletedVariantIds
         : [],
+      shades: Array.isArray(parsed.shades) ? parsed.shades : [],
+      packaging: Array.isArray(parsed.packaging) ? parsed.packaging : [],
     };
     memoryStore = store;
     return { store, mode: "local-json" };
@@ -174,6 +182,8 @@ export async function GET() {
     deletedHandles: store.deletedHandles,
     extraVariants: store.extraVariants,
     deletedVariantIds: store.deletedVariantIds,
+    shades: store.shades,
+    packaging: store.packaging,
     mode,
   });
 }
@@ -207,6 +217,62 @@ export async function POST(request: Request) {
     const todayIso = now.slice(0, 10);
 
 
+
+
+    // -------------------------------------------------------------------------
+    // BRANCH: Upsert / Delete Shade or Packaging Supply Item
+    // -------------------------------------------------------------------------
+    if (body.kind === "upsert_supply" && body.item) {
+      const item = body.item;
+      const listKey = item.kind === "packaging" ? "packaging" : "shades";
+      const currentList = Array.isArray(store[listKey]) ? [...store[listKey]] : [];
+      const idx = currentList.findIndex(
+        (x: Record<string, unknown>) =>
+          String(x.id) === String(item.id) ||
+          (item.sku && String(x.sku || "").toLowerCase() === String(item.sku).toLowerCase())
+      );
+      if (idx >= 0) currentList[idx] = item;
+      else currentList.push(item);
+      store[listKey] = currentList;
+
+      const mode = await writeStore(store, {
+        action: "upsert_supply",
+        item,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        shades: store.shades,
+        packaging: store.packaging,
+        mode,
+      });
+    }
+
+    if (body.kind === "delete_supply") {
+      const kind = body.itemKind === "packaging" ? "packaging" : "shades";
+      const targetSku = String(body.sku || "").toLowerCase();
+      const targetName = String(body.name || "").toLowerCase();
+      const currentList = Array.isArray(store[kind]) ? [...store[kind]] : [];
+      store[kind] = currentList.filter((x: Record<string, unknown>) => {
+        if (targetSku && String(x.sku || "").toLowerCase() === targetSku) return false;
+        if (!targetSku && targetName && String(x.name || "").toLowerCase() === targetName) return false;
+        return true;
+      });
+
+      const mode = await writeStore(store, {
+        action: "delete_supply",
+        kind: body.itemKind === "packaging" ? "packaging" : "shade",
+        sku: body.sku || "",
+        name: body.name || "",
+      });
+
+      return NextResponse.json({
+        ok: true,
+        shades: store.shades,
+        packaging: store.packaging,
+        mode,
+      });
+    }
 
     // -------------------------------------------------------------------------
     // BRANCH: Add Variant to an Existing Product

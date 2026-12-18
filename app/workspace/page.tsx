@@ -18,8 +18,11 @@ import {
   CUSTOM_PRODUCTS_CACHE_KEY,
   addVariantToProduct,
   deleteProduct,
+  deleteSupplyItem,
   deleteVariantFromProduct,
   deleteVariantStock,
+  saveSupplyItem,
+  type SupplyItem,
   fetchInventorySnapshot,
   INVENTORY_CHANNEL_NAME,
   MOVEMENTS_CACHE_KEY,
@@ -33,6 +36,7 @@ import {
 } from "../../lib/inventoryClient";
 import BarcodeStudio from "./BarcodeStudio";
 import POInwardView from "./POInwardView";
+import SuppliesView from "./SuppliesView";
 import "./workspace-upgrades.css";
 
 type SearchResult = {
@@ -67,6 +71,8 @@ const sections = [
   { id: "overview", label: "Overview", mobileLabel: "Overview", icon: "◫" },
   { id: "po-inward", label: "PO Inward", mobileLabel: "PO Inward", icon: "⊞" },
   { id: "products", label: "Products & Stock", mobileLabel: "Stock", icon: "▦" },
+  { id: "shades", label: "Shades", mobileLabel: "Shades", icon: "◐" },
+  { id: "packaging", label: "Box Inventory", mobileLabel: "Boxes", icon: "⬡" },
   { id: "barcodes", label: "Barcode & QR Studio", mobileLabel: "Labels", icon: "▥" },
   { id: "activity", label: "Activity Log", mobileLabel: "Activity", icon: "≡" },
 ];
@@ -130,6 +136,8 @@ export default function Workspace() {
   const [stockMap, setStockMap] = useState<Record<string, VariantInventory>>({});
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [shadesList, setShadesList] = useState<SupplyItem[]>([]);
+  const [packagingList, setPackagingList] = useState<SupplyItem[]>([]);
   const [syncMode, setSyncMode] = useState<string>("loading");
 
   // Overview stage drill-down
@@ -275,6 +283,8 @@ export default function Workspace() {
     });
     setMovements(snap.movements);
     setPurchaseOrders(snap.purchaseOrders || []);
+    setShadesList(snap.shades || []);
+    setPackagingList(snap.packaging || []);
     setCustomProducts(snap.customProducts || []);
     setVariantOverrides(snap.variantOverrides || {});
     setDeletedHandles(snap.deletedHandles || []);
@@ -329,6 +339,8 @@ export default function Workspace() {
         setStockMap(snap.stock);
         setMovements(snap.movements);
         setPurchaseOrders(snap.purchaseOrders || []);
+    setShadesList(snap.shades || []);
+    setPackagingList(snap.packaging || []);
         setCustomProducts(snap.customProducts || []);
         setVariantOverrides(snap.variantOverrides || {});
       }
@@ -1278,6 +1290,8 @@ export default function Workspace() {
             products={products}
             stockMap={stockMap}
             purchaseOrders={purchaseOrders}
+            shades={shadesList}
+            packaging={packagingList}
             onDataUpdated={(payload) => {
               if (payload.stock) setStockMap(payload.stock);
               if (payload.movements) setMovements(payload.movements);
@@ -1920,6 +1934,43 @@ export default function Workspace() {
               </>
             )}
           </div>
+        )}
+
+
+        {active === "shades" && (
+          <SuppliesView
+            kind="shade"
+            title="Shade Inventory"
+            subtitle="Live synced with your Shade Inventory Google Sheet tab."
+            items={shadesList}
+            onSaveItem={async (item) => {
+              const res = await saveSupplyItem(item);
+              if (res.ok && res.shades) setShadesList(res.shades);
+            }}
+            onDeleteItem={async (item) => {
+              if (!window.confirm(`Delete "${item.name}" from Shade Inventory?`)) return;
+              const res = await deleteSupplyItem(item);
+              if (res.ok && res.shades) setShadesList(res.shades);
+            }}
+          />
+        )}
+
+        {active === "packaging" && (
+          <SuppliesView
+            kind="packaging"
+            title="Box & Packaging Inventory"
+            subtitle="Live synced with your Packaging box inventory Google Sheet tab."
+            items={packagingList}
+            onSaveItem={async (item) => {
+              const res = await saveSupplyItem(item);
+              if (res.ok && res.packaging) setPackagingList(res.packaging);
+            }}
+            onDeleteItem={async (item) => {
+              if (!window.confirm(`Delete "${item.name}" from Packaging box inventory?`)) return;
+              const res = await deleteSupplyItem(item);
+              if (res.ok && res.packaging) setPackagingList(res.packaging);
+            }}
+          />
         )}
 
         {active === "barcodes" && (

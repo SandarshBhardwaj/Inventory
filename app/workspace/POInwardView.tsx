@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   CatalogProduct,
   CatalogVariant,
@@ -15,6 +15,7 @@ import {
   deletePurchaseOrder,
   receivePurchaseOrder,
   resolveVariantStock,
+  type SupplyItem,
 } from "../../lib/inventoryClient";
 
 type BatchLine = {
@@ -33,6 +34,8 @@ type Props = {
   products: CatalogProduct[];
   stockMap: Record<string, VariantInventory>;
   purchaseOrders: PurchaseOrder[];
+  shades?: SupplyItem[];
+  packaging?: SupplyItem[];
   onDataUpdated: (payload: {
     stock?: Record<string, VariantInventory>;
     movements?: InventoryMovement[];
@@ -58,8 +61,24 @@ export default function POInwardView({
   products,
   stockMap,
   purchaseOrders,
+  shades = [],
+  packaging = [],
   onDataUpdated,
 }: Props) {
+  const autocompleteRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (
+        autocompleteRef.current &&
+        !autocompleteRef.current.contains(event.target as Node)
+      ) {
+        setShowItemDropdown(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   // Form state matching SS 2 ("Place New PO / Order")
@@ -523,7 +542,7 @@ export default function POInwardView({
 
           {category === "Product" || category === "Shades" ? (
             <div className="po-row-2">
-              <div className="po-field po-autocomplete-wrap">
+              <div className="po-field po-autocomplete-wrap" ref={autocompleteRef}>
                 <label>ITEM NAME *</label>
                 <input
                   type="text"
@@ -539,9 +558,34 @@ export default function POInwardView({
                     }
                   }}
                 />
-                {showItemDropdown && matchingProducts.length > 0 && (
+                {showItemDropdown && (category === "Shades" ? shades.length > 0 : matchingProducts.length > 0) && (
                   <div className="po-autocomplete-menu">
-                    {matchingProducts.map((p) => (
+                    {category === "Shades"
+                      ? shades
+                          .filter((s) => {
+                            const q = itemQuery.trim().toLowerCase();
+                            return !q || s.name.toLowerCase().includes(q) || s.sku.toLowerCase().includes(q);
+                          })
+                          .map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              className="po-autocomplete-item"
+                              onClick={() => {
+                                setCustomItemName(s.name);
+                                setCustomSku(s.sku);
+                                setItemQuery(s.name);
+                                setSkuSearch(s.sku);
+                                setShowItemDropdown(false);
+                              }}
+                            >
+                              <div>
+                                <strong>{s.name}</strong>
+                                <span>{s.sku || "No SKU"} · {s.variant} · Stock: {s.qty}</span>
+                              </div>
+                            </button>
+                          ))
+                      : matchingProducts.map((p) => (
                       <button
                         key={p.handle}
                         type="button"
@@ -592,20 +636,51 @@ export default function POInwardView({
             </div>
           ) : (
             <div className="po-row-2">
-              <div className="po-field">
+              <div className="po-field po-autocomplete-wrap" ref={autocompleteRef}>
                 <label>PACKAGING ITEM NAME *</label>
                 <input
                   type="text"
-                  placeholder="e.g. Corrugated Lamp Box 18x18x24"
+                  placeholder="Select or type packaging item..."
                   value={customItemName}
-                  onChange={(e) => setCustomItemName(e.target.value)}
+                  onFocus={() => setShowItemDropdown(true)}
+                  onChange={(e) => {
+                    setCustomItemName(e.target.value);
+                    setShowItemDropdown(true);
+                  }}
                 />
+                {showItemDropdown && packaging.length > 0 && (
+                  <div className="po-autocomplete-menu">
+                    {packaging
+                      .filter((it) => {
+                        const q = customItemName.trim().toLowerCase();
+                        return !q || it.name.toLowerCase().includes(q) || it.sku.toLowerCase().includes(q);
+                      })
+                      .map((it) => (
+                        <button
+                          key={it.id}
+                          type="button"
+                          className="po-autocomplete-item"
+                          onClick={() => {
+                            setCustomItemName(it.name);
+                            setCustomSku(it.sku);
+                            setSkuSearch(it.sku);
+                            setShowItemDropdown(false);
+                          }}
+                        >
+                          <div>
+                            <strong>{it.name}</strong>
+                            <span>{it.sku || "No SKU"} · {it.finish} · Stock: {it.qty}</span>
+                          </div>
+                        </button>
+                      ))}
+                  </div>
+                )}
               </div>
               <div className="po-field">
                 <label>PACKAGING SKU / CODE</label>
                 <input
                   type="text"
-                  placeholder="e.g. MZ-PKG-BOX-01"
+                  placeholder="Auto-filled from sheet"
                   value={customSku}
                   onChange={(e) => setCustomSku(e.target.value)}
                 />

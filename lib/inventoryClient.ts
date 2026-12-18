@@ -24,6 +24,20 @@ export const VARIANT_OVERRIDES_CACHE_KEY = "mazia-variant-overrides-v4";
 export const DELETED_HANDLES_CACHE_KEY = "mazia-deleted-handles-v4";
 export const EXTRA_VARIANTS_CACHE_KEY = "mazia-extra-variants-v4";
 export const DELETED_VARIANTS_CACHE_KEY = "mazia-deleted-variants-v4";
+export const SHADES_CACHE_KEY = "mazia-shades-v4";
+export const PACKAGING_CACHE_KEY = "mazia-packaging-v4";
+
+export type SupplyItem = {
+  id: string;
+  kind: "shade" | "packaging";
+  name: string;
+  variant: string;
+  sku: string;
+  finish: string;
+  dimensions: string;
+  qty: number;
+  status: string;
+};
 export const INVENTORY_CHANNEL_NAME = "mazia-inventory-live-sync";
 
 export type InventorySnapshot = {
@@ -35,6 +49,8 @@ export type InventorySnapshot = {
   deletedHandles: string[];
   extraVariants: Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>;
   deletedVariantIds: string[];
+  shades: SupplyItem[];
+  packaging: SupplyItem[];
   mode: "google-sheets" | "local-json" | "memory" | "local-cache";
 };
 
@@ -92,6 +108,8 @@ export function readLocalInventoryCache(): InventorySnapshot {
       deletedHandles: Array.isArray(deletedHandles) ? deletedHandles : [],
       extraVariants: (() => { try { return JSON.parse(localStorage.getItem(EXTRA_VARIANTS_CACHE_KEY) || "{}"); } catch { return {}; } })(),
       deletedVariantIds: (() => { try { return JSON.parse(localStorage.getItem(DELETED_VARIANTS_CACHE_KEY) || "[]"); } catch { return []; } })(),
+      shades: (() => { try { return JSON.parse(localStorage.getItem(SHADES_CACHE_KEY) || "[]"); } catch { return []; } })(),
+      packaging: (() => { try { return JSON.parse(localStorage.getItem(PACKAGING_CACHE_KEY) || "[]"); } catch { return []; } })(),
       mode: "local-cache",
     };
   } catch {
@@ -104,6 +122,8 @@ export function readLocalInventoryCache(): InventorySnapshot {
       deletedHandles: [],
       extraVariants: {},
       deletedVariantIds: [],
+      shades: [],
+      packaging: [],
       mode: "local-cache",
     };
   }
@@ -200,6 +220,8 @@ export async function fetchInventorySnapshot(): Promise<InventorySnapshot> {
       deletedHandles,
       extraVariants: data.extraVariants || cached.extraVariants || {},
       deletedVariantIds: Array.isArray(data.deletedVariantIds) ? data.deletedVariantIds : (cached.deletedVariantIds || []),
+      shades: Array.isArray(data.shades) ? data.shades : (cached.shades || []),
+      packaging: Array.isArray(data.packaging) ? data.packaging : (cached.packaging || []),
       mode: data.mode || "local-json",
     };
   } catch {
@@ -765,5 +787,59 @@ export async function deleteVariantFromProduct(params: {
     };
   } catch {
     return { ok: false, error: "Network error — could not delete variant." };
+  }
+}
+
+
+export async function saveSupplyItem(item: SupplyItem): Promise<{
+  ok: boolean;
+  error?: string;
+  shades?: SupplyItem[];
+  packaging?: SupplyItem[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "upsert_supply", item }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || "Could not save item." };
+    try {
+      if (Array.isArray(data.shades)) localStorage.setItem(SHADES_CACHE_KEY, JSON.stringify(data.shades));
+      if (Array.isArray(data.packaging)) localStorage.setItem(PACKAGING_CACHE_KEY, JSON.stringify(data.packaging));
+    } catch {}
+    return { ok: true, shades: data.shades, packaging: data.packaging };
+  } catch {
+    return { ok: false, error: "Network error — could not save item." };
+  }
+}
+
+export async function deleteSupplyItem(item: SupplyItem): Promise<{
+  ok: boolean;
+  error?: string;
+  shades?: SupplyItem[];
+  packaging?: SupplyItem[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "delete_supply",
+        itemKind: item.kind,
+        sku: item.sku,
+        name: item.name,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || "Could not delete item." };
+    try {
+      if (Array.isArray(data.shades)) localStorage.setItem(SHADES_CACHE_KEY, JSON.stringify(data.shades));
+      if (Array.isArray(data.packaging)) localStorage.setItem(PACKAGING_CACHE_KEY, JSON.stringify(data.packaging));
+    } catch {}
+    return { ok: true, shades: data.shades, packaging: data.packaging };
+  } catch {
+    return { ok: false, error: "Network error — could not delete item." };
   }
 }
