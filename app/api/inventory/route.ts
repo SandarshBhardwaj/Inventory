@@ -28,8 +28,7 @@ type InventoryStore = {
   deletedHandles: string[];
   extraVariants: Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>;
   deletedVariantIds: string[];
-  shades: Record<string, unknown>[];
-  packaging: Record<string, unknown>[];
+  dimensions: Record<string, string>;
 };
 
 const STORE_PATH = path.join(process.cwd(), "data", "inventory-store.json");
@@ -44,8 +43,7 @@ let memoryStore: InventoryStore = {
   deletedHandles: [],
   extraVariants: {},
   deletedVariantIds: [],
-  shades: [],
-  packaging: [],
+  dimensions: {},
 };
 
 const ALLOWED_TRANSITIONS: Record<StageKey, StageKey[]> = {
@@ -93,8 +91,9 @@ async function readStore(): Promise<{
           deletedVariantIds: Array.isArray(data.deletedVariantIds)
             ? data.deletedVariantIds
             : memoryStore.deletedVariantIds,
-          shades: Array.isArray(data.shades) ? data.shades : memoryStore.shades,
-          packaging: Array.isArray(data.packaging) ? data.packaging : memoryStore.packaging,
+          dimensions: data.dimensions && typeof data.dimensions === "object"
+            ? data.dimensions
+            : memoryStore.dimensions,
         };
         memoryStore = store;
         return { store, mode: "google-sheets" };
@@ -133,8 +132,6 @@ async function readStore(): Promise<{
       deletedVariantIds: Array.isArray(parsed.deletedVariantIds)
         ? parsed.deletedVariantIds
         : [],
-      shades: Array.isArray(parsed.shades) ? parsed.shades : [],
-      packaging: Array.isArray(parsed.packaging) ? parsed.packaging : [],
     };
     memoryStore = store;
     return { store, mode: "local-json" };
@@ -182,8 +179,7 @@ export async function GET() {
     deletedHandles: store.deletedHandles,
     extraVariants: store.extraVariants,
     deletedVariantIds: store.deletedVariantIds,
-    shades: store.shades,
-    packaging: store.packaging,
+    dimensions: store.dimensions,
     mode,
   });
 }
@@ -197,7 +193,6 @@ type POItemInput = {
   sku: string;
   orderedQty: number;
   receivedQty: number;
-  customSize?: string;
 };
 
 function slugifyHandle(text: string): string {
@@ -218,62 +213,6 @@ export async function POST(request: Request) {
     const todayIso = now.slice(0, 10);
 
 
-
-
-    // -------------------------------------------------------------------------
-    // BRANCH: Upsert / Delete Shade or Packaging Supply Item
-    // -------------------------------------------------------------------------
-    if (body.kind === "upsert_supply" && body.item) {
-      const item = body.item;
-      const listKey = item.kind === "packaging" ? "packaging" : "shades";
-      const currentList = Array.isArray(store[listKey]) ? [...store[listKey]] : [];
-      const idx = currentList.findIndex(
-        (x: Record<string, unknown>) =>
-          String(x.id) === String(item.id) ||
-          (item.sku && String(x.sku || "").toLowerCase() === String(item.sku).toLowerCase())
-      );
-      if (idx >= 0) currentList[idx] = item;
-      else currentList.push(item);
-      store[listKey] = currentList;
-
-      const mode = await writeStore(store, {
-        action: "upsert_supply",
-        item,
-      });
-
-      return NextResponse.json({
-        ok: true,
-        shades: store.shades,
-        packaging: store.packaging,
-        mode,
-      });
-    }
-
-    if (body.kind === "delete_supply") {
-      const kind = body.itemKind === "packaging" ? "packaging" : "shades";
-      const targetSku = String(body.sku || "").toLowerCase();
-      const targetName = String(body.name || "").toLowerCase();
-      const currentList = Array.isArray(store[kind]) ? [...store[kind]] : [];
-      store[kind] = currentList.filter((x: Record<string, unknown>) => {
-        if (targetSku && String(x.sku || "").toLowerCase() === targetSku) return false;
-        if (!targetSku && targetName && String(x.name || "").toLowerCase() === targetName) return false;
-        return true;
-      });
-
-      const mode = await writeStore(store, {
-        action: "delete_supply",
-        kind: body.itemKind === "packaging" ? "packaging" : "shade",
-        sku: body.sku || "",
-        name: body.name || "",
-      });
-
-      return NextResponse.json({
-        ok: true,
-        shades: store.shades,
-        packaging: store.packaging,
-        mode,
-      });
-    }
 
     // -------------------------------------------------------------------------
     // BRANCH: Add Variant to an Existing Product
@@ -636,7 +575,6 @@ export async function POST(request: Request) {
         String(body.sellerName || "").trim() || "Workshop / Vendor";
       const orderType = (body.orderType || "Bulk Restock") as POOrderType;
       const orderDate = String(body.orderDate || todayIso).trim();
-      const deliveryDate = String(body.deliveryDate || "").trim() || undefined;
       const initialStatus = (body.initialStatus ||
         "Incoming (Pending)") as string;
       const receivedDateInput = String(body.receivedDate || todayIso).trim();
@@ -672,9 +610,7 @@ export async function POST(request: Request) {
           id: `po_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           poNumber: basePoNumber,
           orderDate,
-          deliveryDate,
           receivedDate: recDate,
-          customSize: String(item.customSize || "").trim() || undefined,
           category: item.category || "Product",
           productHandle: item.productHandle,
           itemName: item.itemName,
@@ -834,81 +770,6 @@ export async function POST(request: Request) {
         movement: mv,
         stock: store.stock,
         movements: store.movements.slice(0, 200),
-        purchaseOrders: store.purchaseOrders.slice(0, 300),
-        mode,
-      });
-    }
-
-
-    // -------------------------------------------------------------------------
-    // BRANCH: Edit Existing PO (every field editable)
-    // -------------------------------------------------------------------------
-    if (body.kind === "edit_po") {
-      const poId = String(body.poId || "").trim();
-      const idx = store.purchaseOrders.findIndex((p) => p.id === poId);
-      if (idx === -1) {
-        return NextResponse.json({ error: "PO not found." }, { status: 404 });
-      }
-      const existing = store.purchaseOrders[idx];
-      const nextOrderedQty = Math.max(
-        1,
-        Math.floor(Number(body.orderedQty ?? existing.orderedQty) || 1)
-      );
-      const nextReceivedQty = Math.min(
-        nextOrderedQty,
-        Math.max(0, Math.floor(Number(body.receivedQty ?? existing.receivedQty) || 0))
-      );
-      const nextStatus: POStatus =
-        body.status === "Received" || body.status === "Partial Fulfilled" || body.status === "Pending"
-          ? body.status
-          : nextReceivedQty >= nextOrderedQty
-            ? "Received"
-            : nextReceivedQty > 0
-              ? "Partial Fulfilled"
-              : "Pending";
-
-      const updatedPO: PurchaseOrder = {
-        ...existing,
-        poNumber: String(body.poNumber ?? existing.poNumber).trim() || existing.poNumber,
-        orderDate: String(body.orderDate ?? existing.orderDate).trim() || existing.orderDate,
-        deliveryDate:
-          body.deliveryDate !== undefined
-            ? String(body.deliveryDate || "").trim() || undefined
-            : existing.deliveryDate,
-        receivedDate:
-          body.receivedDate !== undefined
-            ? String(body.receivedDate || "").trim() || undefined
-            : existing.receivedDate,
-        category: (body.category || existing.category) as POCategory,
-        itemName: String(body.itemName ?? existing.itemName).trim() || existing.itemName,
-        variantLabel: String(body.variantLabel ?? existing.variantLabel).trim() || existing.variantLabel,
-        customSize:
-          body.customSize !== undefined
-            ? String(body.customSize || "").trim() || undefined
-            : existing.customSize,
-        sku: String(body.sku ?? existing.sku).trim(),
-        sellerName: String(body.sellerName ?? existing.sellerName).trim(),
-        orderType: (body.orderType || existing.orderType) as POOrderType,
-        orderedQty: nextOrderedQty,
-        receivedQty: nextReceivedQty,
-        status: nextStatus,
-        note:
-          body.note !== undefined
-            ? String(body.note || "").trim() || undefined
-            : existing.note,
-        updatedAt: now,
-      };
-
-      store.purchaseOrders[idx] = updatedPO;
-
-      const mode = await writeStore(store, {
-        action: "edit_po",
-        po: updatedPO,
-      });
-
-      return NextResponse.json({
-        ok: true,
-        po: updatedPO,
         purchaseOrders: store.purchaseOrders.slice(0, 300),
         mode,
       });
