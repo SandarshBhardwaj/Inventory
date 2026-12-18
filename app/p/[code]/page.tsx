@@ -328,11 +328,11 @@ function ProductLandingContent() {
   }, [product, selectedVariantId]);
 
   const currentInventory = useMemo(() => {
-    if (!selectedVariant) {
-      return { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 };
-    }
-    return computeSetInventory(product, selectedVariant, stockMap);
-  }, [stockMap, selectedVariant]);
+    if (!product || !selectedVariant) {
+    return { raw: 0, polish: 0, rfd: 0, reject: 0, rto: 0 };
+  }
+  return computeSetInventory(product, selectedVariant, stockMap);
+}, [stockMap, product, selectedVariant]);
 
   const openPOsForVariant = useMemo(() => {
     if (!selectedVariant) return [];
