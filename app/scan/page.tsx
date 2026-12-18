@@ -9,6 +9,8 @@ import {
 import { extractCodeFromScan } from "../../lib/catalog";
 import "./scan.css";
 
+const RECENT_SCANS_KEY = "mazia-recent-scans-v1";
+
 export default function ScanPage() {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -16,27 +18,50 @@ export default function ScanPage() {
   const handledRef = useRef(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [manualCode, setManualCode] = useState("");
-  const [status, setStatus] = useState("Camera is off");
+  const [status, setStatus] = useState("Camera ready");
   const [error, setError] = useState("");
+  const [recentScans, setRecentScans] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(RECENT_SCANS_KEY) || "[]");
+      if (Array.isArray(saved)) setRecentScans(saved.slice(0, 6));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const rememberScan = useCallback((code: string) => {
+    try {
+      const prev = JSON.parse(localStorage.getItem(RECENT_SCANS_KEY) || "[]");
+      const list = Array.isArray(prev) ? prev : [];
+      const next = [code, ...list.filter((x) => x !== code)].slice(0, 6);
+      localStorage.setItem(RECENT_SCANS_KEY, JSON.stringify(next));
+      setRecentScans(next);
+    } catch {
+      // Ignore
+    }
+  }, []);
 
   const openProduct = useCallback(
     (rawScanned: string) => {
       const code = extractCodeFromScan(rawScanned);
       if (!code || handledRef.current) return;
       handledRef.current = true;
+      rememberScan(code);
       controlsRef.current?.stop();
       controlsRef.current = null;
       setCameraActive(false);
       router.push(`/p/${encodeURIComponent(code)}`);
     },
-    [router]
+    [router, rememberScan]
   );
 
   const stopCamera = useCallback(() => {
     controlsRef.current?.stop();
     controlsRef.current = null;
     setCameraActive(false);
-    setStatus("Camera is off");
+    setStatus("Camera paused");
   }, []);
 
   const startCamera = useCallback(async () => {
@@ -66,7 +91,7 @@ export default function ScanPage() {
 
       controlsRef.current = controls;
       setCameraActive(true);
-      setStatus("Point at any MAZIA QR code or compact barcode");
+      setStatus("Point at a MAZIA QR label or SKU barcode");
     } catch (cause) {
       setCameraActive(false);
       setStatus("Camera unavailable");
@@ -96,21 +121,12 @@ export default function ScanPage() {
         <a className="scan-wordmark" href="/">
           MÂZIA<span>.</span>
         </a>
-        <a
-          href="/"
-          style={{
-            fontSize: 11,
-            fontWeight: 600,
-            color: "#4a523c",
-            textDecoration: "none",
-            padding: "7px 13px",
-            borderRadius: 999,
-            border: "1px solid rgba(41, 43, 37, 0.14)",
-            background: "#fff",
-          }}
-        >
-          Admin Login
-        </a>
+        <div className="scan-topbar-right">
+          <span className="scan-mode-pill">STAFF SCANNER</span>
+          <a href="/" className="scan-admin-btn">
+            Admin Login
+          </a>
+        </div>
       </header>
 
       <section className="scan-shell">
@@ -118,92 +134,122 @@ export default function ScanPage() {
           <span className="scan-eyebrow">PRODUCT IDENTIFICATION</span>
           <h1>Scan a tag.</h1>
           <p>
-            Reads compact MAZIA QR labels (also scannable via Google Lens or
-            your phone camera) and short SKU barcodes.
+            Reads compact MAZIA QR labels (also scannable directly via Google
+            Lens or your phone camera) and short SKU barcodes.
           </p>
         </div>
 
-        <div className="scan-camera-card">
-          <div className="scan-video-wrap">
-            <video ref={videoRef} className="scan-video" muted playsInline />
-            {!cameraActive && (
-              <div className="scan-camera-placeholder">
-                <div className="scan-symbol" aria-hidden="true">
-                  <span /><span /><span /><span /><span />
+        <div className="scan-layout-grid">
+          {/* LEFT / MAIN: FULL-BLEED CAMERA VIEWFINDER */}
+          <div className="scan-camera-card">
+            <div className="scan-video-wrap">
+              <video ref={videoRef} className="scan-video" muted playsInline />
+              {!cameraActive && (
+                <div className="scan-camera-placeholder">
+                  <div className="scan-symbol-ring" aria-hidden="true">
+                    <div className="scan-symbol">
+                      <span /><span /><span /><span /><span />
+                    </div>
+                  </div>
+                  <strong>Camera viewfinder</strong>
+                  <small>Tap Start camera below to scan with your rear lens</small>
                 </div>
-                <strong>Camera preview</strong>
-                <small>Tap Start camera below to scan with rear lens.</small>
-              </div>
-            )}
-            {cameraActive && (
-              <div className="scan-target" aria-hidden="true">
-                <i />
-              </div>
-            )}
-          </div>
-
-          <div className="scan-camera-footer">
-            <div className="scan-status">
-              <span
-                className={
-                  cameraActive ? "scan-status-dot active" : "scan-status-dot"
-                }
-              />
-              {status}
+              )}
+              {cameraActive && (
+                <div className="scan-reticle" aria-hidden="true">
+                  <i className="corner tl" />
+                  <i className="corner tr" />
+                  <i className="corner bl" />
+                  <i className="corner br" />
+                  <span className="scan-laser" />
+                </div>
+              )}
             </div>
-            {cameraActive ? (
-              <button
-                className="scan-button secondary"
-                onClick={stopCamera}
-                type="button"
-              >
-                Stop camera
-              </button>
-            ) : (
-              <button
-                className="scan-button primary"
-                onClick={startCamera}
-                type="button"
-              >
-                Start camera
-              </button>
+
+            <div className="scan-camera-footer">
+              <div className="scan-status">
+                <span
+                  className={
+                    cameraActive ? "scan-status-dot active" : "scan-status-dot"
+                  }
+                />
+                <span>{status}</span>
+              </div>
+              {cameraActive ? (
+                <button
+                  className="scan-button secondary"
+                  onClick={stopCamera}
+                  type="button"
+                >
+                  Stop camera
+                </button>
+              ) : (
+                <button
+                  className="scan-button primary"
+                  onClick={startCamera}
+                  type="button"
+                >
+                  Start camera
+                </button>
+              )}
+            </div>
+            {error && (
+              <p className="scan-error" role="alert">
+                {error}
+              </p>
             )}
           </div>
-          {error && (
-            <p className="scan-error" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
 
-        <div className="scan-divider">
-          <span>OR ENTER SKU / CODE</span>
-        </div>
+          {/* RIGHT / BELOW: MANUAL SKU ENTRY + RECENT SCANS */}
+          <div className="scan-side-panel">
+            <form className="scan-manual-card" onSubmit={submitManual}>
+              <span className="scan-eyebrow">MANUAL OR USB SCANNER</span>
+              <h2>Enter SKU or code</h2>
+              <p className="scan-manual-hint">
+                Works with handheld USB scanners — scan directly into the box
+                and press Enter.
+              </p>
 
-        <form className="scan-manual" onSubmit={submitManual}>
-          <label htmlFor="barcode-entry">SKU, Short Code, or URL</label>
-          <div className="scan-entry-row">
-            <input
-              id="barcode-entry"
-              value={manualCode}
-              onChange={(event) => setManualCode(event.target.value)}
-              placeholder="e.g. MZ-FL-108-B or P001"
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-            />
-            <button
-              className="scan-button primary"
-              type="submit"
-              disabled={!manualCode.trim()}
-            >
-              Open product
-            </button>
+              <label htmlFor="barcode-entry">SKU, Short Code, or URL</label>
+              <div className="scan-entry-stack">
+                <input
+                  id="barcode-entry"
+                  value={manualCode}
+                  onChange={(event) => setManualCode(event.target.value)}
+                  placeholder="e.g. MZ-FL-108-B or P001"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                />
+                <button
+                  className="scan-button primary full-w"
+                  type="submit"
+                  disabled={!manualCode.trim()}
+                >
+                  Open product
+                </button>
+              </div>
+            </form>
+
+            {recentScans.length > 0 && (
+              <div className="scan-recent-card">
+                <span className="scan-eyebrow">RECENTLY SCANNED</span>
+                <div className="scan-recent-chips">
+                  {recentScans.map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      className="scan-recent-chip"
+                      onClick={() => openProduct(code)}
+                    >
+                      {code}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-          <small>
-            USB handheld scanners work here too — scan and press Enter.
-          </small>
-        </form>
+        </div>
 
         <p className="scan-footnote">
           Staff scanner portal · Admin workspace requires sign-in.

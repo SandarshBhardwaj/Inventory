@@ -304,10 +304,12 @@ export function getAllProducts(): CatalogProduct[] {
 
 export function buildMergedCatalog(
   customProducts: CustomProductInput[] = [],
-  variantOverrides: Record<string, VariantOverride> = {}
+  variantOverrides: Record<string, VariantOverride> = {},
+  deletedHandles: string[] = []
 ): CatalogProduct[] {
   const hasOverrides = Object.keys(variantOverrides).length > 0;
-  if (customProducts.length === 0 && !hasOverrides) {
+  const deletedSet = new Set(deletedHandles);
+  if (customProducts.length === 0 && !hasOverrides && deletedSet.size === 0) {
     return staticCatalogList;
   }
 
@@ -345,7 +347,7 @@ export function buildMergedCatalog(
       })
     : staticCatalogList;
 
-  if (customProducts.length === 0) return mergedStatic;
+  if (customProducts.length === 0) return deletedSet.size ? mergedStatic.filter((p) => !deletedSet.has(p.handle)) : mergedStatic;
 
   const mappedCustom: CatalogProduct[] = customProducts.map((cp, idx) => {
     const index = staticCatalogList.length + idx + 1;
@@ -400,7 +402,8 @@ export function buildMergedCatalog(
     };
   });
 
-  return [...mappedCustom, ...mergedStatic];
+  const combined = [...mappedCustom, ...mergedStatic];
+  return deletedSet.size ? combined.filter((p) => !deletedSet.has(p.handle)) : combined;
 }
 
 export type LookupMatch = {

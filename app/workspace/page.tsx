@@ -16,6 +16,8 @@ import {
 import {
   addCustomProduct,
   CUSTOM_PRODUCTS_CACHE_KEY,
+  deleteProduct,
+  deleteVariantStock,
   fetchInventorySnapshot,
   INVENTORY_CHANNEL_NAME,
   MOVEMENTS_CACHE_KEY,
@@ -92,10 +94,16 @@ export default function Workspace() {
   const [variantOverrides, setVariantOverrides] = useState<
     Record<string, VariantOverride>
   >({});
+  const [deletedHandles, setDeletedHandles] = useState<string[]>([]);
+  const [modalOrigin, setModalOrigin] = useState<{ x: string; y: string }>({
+    x: "50%",
+    y: "50%",
+  });
+  const [catalogViewMode, setCatalogViewMode] = useState<"grid" | "carousel">("grid");
 
   const products = useMemo(
-    () => buildMergedCatalog(customProducts, variantOverrides),
-    [customProducts, variantOverrides]
+    () => buildMergedCatalog(customProducts, variantOverrides, deletedHandles),
+    [customProducts, variantOverrides, deletedHandles]
   );
 
   const selectedProduct = useMemo(() => {
@@ -211,14 +219,11 @@ export default function Workspace() {
 
   const refreshInventory = useCallback(async () => {
     const snap = await fetchInventorySnapshot();
-   const fingerprint = JSON.stringify({
-  stock: snap.stock,
-  mvId: snap.movements[0]?.id || "",
-  poCount: snap.purchaseOrders?.length || 0,
-  cpCount: snap.customProducts?.length || 0,
-  ovCount: Object.keys(snap.variantOverrides || {}).length,
-  mode: snap.mode,
-});
+    const fingerprint = `${snap.movements[0]?.id || ""}|${snap.movements.length}|${
+      snap.purchaseOrders?.length || 0
+    }|${snap.customProducts?.length || 0}|${
+      Object.keys(snap.variantOverrides || {}).length
+    }|${Object.keys(snap.stock || {}).length}|${snap.mode}`;
 
     if (fingerprint === lastFingerprintRef.current) {
       return;
@@ -245,6 +250,7 @@ export default function Workspace() {
     setPurchaseOrders(snap.purchaseOrders || []);
     setCustomProducts(snap.customProducts || []);
     setVariantOverrides(snap.variantOverrides || {});
+    setDeletedHandles(snap.deletedHandles || []);
     setSyncMode(snap.mode);
   }, [markVariantUpdated]);
 
@@ -268,6 +274,9 @@ export default function Workspace() {
             }
             if (event.data.variantOverrides) {
               setVariantOverrides(event.data.variantOverrides);
+            }
+            if (event.data.deletedHandles) {
+              setDeletedHandles(event.data.deletedHandles);
             }
             if (event.data.variantId) {
               markVariantUpdated(event.data.variantId);
@@ -572,6 +581,45 @@ export default function Workspace() {
         ? `Updated SKU to ${editSkuValue.trim()}.`
         : "Cleared custom SKU (using auto short code).",
     });
+  }
+
+  function captureOriginFromEvent(e: React.MouseEvent<HTMLElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = Math.round(rect.left + rect.width / 2);
+    const cy = Math.round(rect.top + rect.height / 2);
+    setModalOrigin({ x: `${cx}px`, y: `${cy}px` });
+  }
+
+  async function handleDeleteVariantStock(variant: CatalogVariant, productTitle: string) {
+    const confirmed = window.confirm(
+      `Reset all stock (Raw, Polish, RFD, Reject, RTO) to 0 for "${productTitle} — ${variant.label}" (${variant.scanCode})?`
+    );
+    if (!confirmed) return;
+    const res = await deleteVariantStock({ variant, productTitle });
+    if (!res.ok) {
+      setSkuEditFeedback({ type: "error", text: res.error || "Could not delete stock." });
+      return;
+    }
+    if (res.stock) setStockMap(res.stock);
+    if (res.movements) setMovements(res.movements);
+    setSkuEditFeedback({ type: "success", text: `Cleared stock to 0 for ${variant.scanCode}.` });
+  }
+
+  async function handleDeleteProduct(product: CatalogProduct) {
+    const confirmed = window.confirm(
+      `Delete "${product.title}" from the dashboard catalog?`
+    );
+    if (!confirmed) return;
+    const res = await deleteProduct(product.handle);
+    if (!res.ok) {
+      setSkuEditFeedback({ type: "error", text: res.error || "Could not delete product." });
+      return;
+    }
+    if (res.customProducts) setCustomProducts(res.customProducts);
+    if (res.deletedHandles) setDeletedHandles(res.deletedHandles);
+    setSelectedProductHandle(null);
+    setSelectedVariantId(null);
+    setPmPreviewVariantId(null);
   }
 
   // Add New Product handlers
@@ -1181,7 +1229,10 @@ export default function Workspace() {
                 <button
                   type="button"
                   className="primary-action"
-                  onClick={openAddProductModal}
+                  onClick={(e) => {
+                    captureOriginFromEvent(e);
+                    openAddProductModal();
+                  }}
                 >
                   + Add Product
                 </button>
@@ -1214,13 +1265,31 @@ export default function Workspace() {
                 </button>
               </div>
 
-              <input
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <div className="carousel-view-toggle" role="group" aria-label="Product view layout">
+                  <button
+                    type="button"
+                    className={catalogViewMode === "grid" ? "active" : ""}
+                    onClick={() => setCatalogViewMode("grid")}
+                  >
+                    Grid
+                  </button>
+                  <button
+                    type="button"
+                    className={catalogViewMode === "carousel" ? "active" : ""}
+                    onClick={() => setCatalogViewMode("carousel")}
+                  >
+                    Carousel
+                  </button>
+                </div>
+                <input
                 type="search"
                 className="po-table-search"
                 placeholder="Filter products, SKU, finish..."
                 value={catalogFilterQuery}
                 onChange={(e) => setCatalogFilterQuery(e.target.value)}
               />
+              </div>
             </div>
 
             {/* ELEVATED iOS 26 LIQUID GLASS PRODUCT MANAGEMENT STUDIO MODAL */}
@@ -1262,7 +1331,15 @@ export default function Workspace() {
                     if (e.target === e.currentTarget) closeProductStudio();
                   }}
                 >
-                  <div className="pm-studio-sheet">
+                  <div
+                    className="pm-studio-sheet"
+                    style={
+                      {
+                        "--origin-x": modalOrigin.x,
+                        "--origin-y": modalOrigin.y,
+                      } as React.CSSProperties
+                    }
+                  >
                     {/* STICKY GLASS TOPBAR */}
                     <div className="pm-studio-topbar">
                       <div className="pm-topbar-brand">
@@ -1289,6 +1366,13 @@ export default function Workspace() {
                           }
                         >
                           Create All QRs ({selectedProduct.variants.length})
+                        </button>
+                        <button
+                          type="button"
+                          className="pm-danger-btn"
+                          onClick={() => handleDeleteProduct(selectedProduct)}
+                        >
+                          Delete Product
                         </button>
                         <button
                           type="button"
@@ -1477,6 +1561,19 @@ export default function Workspace() {
                                   Create QR
                                 </button>
 
+                                <button
+                                  type="button"
+                                  className="pm-danger-btn"
+                                  onClick={() =>
+                                    handleDeleteVariantStock(
+                                      variant,
+                                      selectedProduct.title
+                                    )
+                                  }
+                                >
+                                  Delete Stock
+                                </button>
+
                                 <a
                                   className="open-landing-link"
                                   href={`/p/${encodeURIComponent(
@@ -1588,7 +1685,7 @@ export default function Workspace() {
                   </div>
                 ) : (
                   <>
-                    <div className="product-grid">
+                    <div className={catalogViewMode === "carousel" ? "product-carousel-track" : "product-grid"}>
                     {(deferredCatalogQuery.trim()
                       ? filteredCatalogProducts
                       : filteredCatalogProducts.slice(0, productsPageLimit)
@@ -1614,7 +1711,8 @@ export default function Workspace() {
                         <button
                           key={product.handle}
                           className="product-card"
-                          onClick={() => {
+                          onClick={(e) => {
+                            captureOriginFromEvent(e);
                             setSelectedProductHandle(product.handle);
                             setSelectedVariantId(null);
                             setEditingVariantId(null);
@@ -1829,7 +1927,15 @@ export default function Workspace() {
           aria-modal="true"
           style={{ padding: 16, overflowY: "auto" }}
         >
-          <div className="add-product-dialog">
+          <div
+            className="add-product-dialog"
+            style={
+              {
+                "--origin-x": modalOrigin.x,
+                "--origin-y": modalOrigin.y,
+              } as React.CSSProperties
+            }
+          >
             <div
               style={{
                 display: "flex",

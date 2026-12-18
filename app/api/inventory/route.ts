@@ -25,6 +25,7 @@ type InventoryStore = {
   purchaseOrders: PurchaseOrder[];
   customProducts: CustomProductInput[];
   variantOverrides: Record<string, VariantOverride>;
+  deletedHandles: string[];
 };
 
 const STORE_PATH = path.join(process.cwd(), "data", "inventory-store.json");
@@ -36,6 +37,7 @@ let memoryStore: InventoryStore = {
   purchaseOrders: [],
   customProducts: [],
   variantOverrides: {},
+  deletedHandles: [],
 };
 
 const ALLOWED_TRANSITIONS: Record<StageKey, StageKey[]> = {
@@ -74,6 +76,9 @@ async function readStore(): Promise<{
             data.variantOverrides && typeof data.variantOverrides === "object"
               ? data.variantOverrides
               : memoryStore.variantOverrides,
+          deletedHandles: Array.isArray(data.deletedHandles)
+            ? data.deletedHandles
+            : memoryStore.deletedHandles,
         };
         memoryStore = store;
         return { store, mode: "google-sheets" };
@@ -103,6 +108,9 @@ async function readStore(): Promise<{
         parsed.variantOverrides && typeof parsed.variantOverrides === "object"
           ? parsed.variantOverrides
           : {},
+      deletedHandles: Array.isArray(parsed.deletedHandles)
+        ? parsed.deletedHandles
+        : [],
     };
     memoryStore = store;
     return { store, mode: "local-json" };
@@ -147,6 +155,7 @@ export async function GET() {
     purchaseOrders: store.purchaseOrders.slice(0, 300),
     customProducts: store.customProducts,
     variantOverrides: store.variantOverrides,
+    deletedHandles: store.deletedHandles,
     mode,
   });
 }
@@ -178,6 +187,97 @@ export async function POST(request: Request) {
     const { store } = await readStore();
     const now = new Date().toISOString();
     const todayIso = now.slice(0, 10);
+
+
+    // -------------------------------------------------------------------------
+    // BRANCH: Delete / Reset Stock for a Variant (zeros all 5 stages + logs audit)
+    // -------------------------------------------------------------------------
+    if (body.kind === "delete_stock") {
+      const variantId = String(body.variantId || "").trim();
+      if (!variantId) {
+        return NextResponse.json({ error: "Variant ID is required." }, { status: 400 });
+      }
+      const prev = normalizeVariantInventory(
+        store.stock[variantId] || (body.sku ? store.stock[body.sku] : undefined)
+      );
+      const cleared: VariantInventory = {
+        raw: 0,
+        polish: 0,
+        rfd: 0,
+        reject: 0,
+        rto: 0,
+        updatedAt: now,
+      };
+      store.stock[variantId] = cleared;
+      if (body.sku && store.stock[body.sku]) {
+        store.stock[body.sku] = cleared;
+      }
+
+      const totalRemoved = prev.raw + prev.polish + prev.rfd + prev.reject + prev.rto;
+      const mv: InventoryMovement = {
+        id: `mv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: now,
+        productHandle: String(body.productHandle || ""),
+        productTitle: String(body.productTitle || ""),
+        variantId,
+        variantLabel: String(body.variantLabel || ""),
+        sku: String(body.sku || ""),
+        action: "out",
+        stage: "rfd",
+        quantity: totalRemoved,
+        reason: "Stock Deleted / Reset to 0",
+        note: body.note ? String(body.note).trim() : "Cleared from Product Studio",
+        balanceAfter: cleared,
+      };
+      store.movements = [mv, ...store.movements].slice(0, 500);
+
+      const mode = await writeStore(store, {
+        action: "update",
+        movement: mv,
+        variantId,
+        sku: mv.sku,
+        productTitle: mv.productTitle,
+        variantLabel: mv.variantLabel,
+        balance: cleared,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        variantId,
+        balance: cleared,
+        movement: mv,
+        stock: store.stock,
+        movements: store.movements.slice(0, 200),
+        mode,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // BRANCH: Delete Product (removes custom product or hides catalog product)
+    // -------------------------------------------------------------------------
+    if (body.kind === "delete_product") {
+      const handle = String(body.handle || "").trim();
+      if (!handle) {
+        return NextResponse.json({ error: "Product handle is required." }, { status: 400 });
+      }
+      store.customProducts = store.customProducts.filter((p) => p.handle !== handle);
+      if (!store.deletedHandles.includes(handle)) {
+        store.deletedHandles = [...store.deletedHandles, handle];
+      }
+
+      const mode = await writeStore(store, {
+        action: "delete_product",
+        handle,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        handle,
+        customProducts: store.customProducts,
+        deletedHandles: store.deletedHandles,
+        mode,
+      });
+    }
 
     // -------------------------------------------------------------------------
     // BRANCH 1: Add New Product (with 1 or more variants/SKUs)
@@ -428,9 +528,7 @@ export async function POST(request: Request) {
         createdPOs.push(po);
 
         if (recQty > 0 && item.variantId) {
-          const current = normalizeVariantInventory(
-  store.stock[body.variantId] || (body.sku ? store.stock[body.sku] : undefined)
-);
+          const current = normalizeVariantInventory(store.stock[item.variantId]);
           const nextBal: VariantInventory = {
             ...current,
             raw: current.raw + recQty,
@@ -525,9 +623,7 @@ export async function POST(request: Request) {
       let mv: InventoryMovement | undefined;
 
       if (po.variantId) {
-        const current = normalizeVariantInventory(
-  store.stock[body.variantId] || (body.sku ? store.stock[body.sku] : undefined)
-);
+        const current = normalizeVariantInventory(store.stock[po.variantId]);
         updatedBalance = {
           ...current,
           raw: current.raw + addQty,
@@ -607,9 +703,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid stage." }, { status: 400 });
     }
 
-    const current = normalizeVariantInventory(
-  store.stock[body.variantId] || (body.sku ? store.stock[body.sku] : undefined)
-);
+    const current = normalizeVariantInventory(store.stock[body.variantId]);
     const next: VariantInventory = { ...current };
 
     if (body.action === "in") {

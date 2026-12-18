@@ -21,6 +21,7 @@ export const MOVEMENTS_CACHE_KEY = "mazia-inventory-movements-v4";
 export const PO_CACHE_KEY = "mazia-inventory-pos-v4";
 export const CUSTOM_PRODUCTS_CACHE_KEY = "mazia-custom-products-v4";
 export const VARIANT_OVERRIDES_CACHE_KEY = "mazia-variant-overrides-v4";
+export const DELETED_HANDLES_CACHE_KEY = "mazia-deleted-handles-v4";
 export const INVENTORY_CHANNEL_NAME = "mazia-inventory-live-sync";
 
 export type InventorySnapshot = {
@@ -29,6 +30,7 @@ export type InventorySnapshot = {
   purchaseOrders: PurchaseOrder[];
   customProducts: CustomProductInput[];
   variantOverrides: Record<string, VariantOverride>;
+  deletedHandles: string[];
   mode: "google-sheets" | "local-json" | "memory" | "local-cache";
 };
 
@@ -42,6 +44,7 @@ export type LiveSyncMessage = {
   purchaseOrders: PurchaseOrder[];
   customProducts: CustomProductInput[];
   variantOverrides: Record<string, VariantOverride>;
+  deletedHandles?: string[];
   timestamp: number;
 };
 
@@ -73,12 +76,16 @@ export function readLocalInventoryCache(): InventorySnapshot {
     const variantOverrides = JSON.parse(
       localStorage.getItem(VARIANT_OVERRIDES_CACHE_KEY) || "{}"
     );
+    const deletedHandles = JSON.parse(
+      localStorage.getItem(DELETED_HANDLES_CACHE_KEY) || "[]"
+    );
     return {
       stock,
       movements,
       purchaseOrders,
       customProducts,
       variantOverrides,
+      deletedHandles: Array.isArray(deletedHandles) ? deletedHandles : [],
       mode: "local-cache",
     };
   } catch {
@@ -88,6 +95,7 @@ export function readLocalInventoryCache(): InventorySnapshot {
       purchaseOrders: [],
       customProducts: [],
       variantOverrides: {},
+      deletedHandles: [],
       mode: "local-cache",
     };
   }
@@ -98,7 +106,8 @@ function writeLocalCache(
   movements: InventoryMovement[],
   purchaseOrders: PurchaseOrder[],
   customProducts: CustomProductInput[],
-  variantOverrides: Record<string, VariantOverride>
+  variantOverrides: Record<string, VariantOverride>,
+  deletedHandles: string[] = []
 ) {
   try {
     localStorage.setItem(STOCK_CACHE_KEY, JSON.stringify(stock));
@@ -117,6 +126,10 @@ function writeLocalCache(
     localStorage.setItem(
       VARIANT_OVERRIDES_CACHE_KEY,
       JSON.stringify(variantOverrides)
+    );
+    localStorage.setItem(
+      DELETED_HANDLES_CACHE_KEY,
+      JSON.stringify(deletedHandles)
     );
   } catch {
     // Ignore storage quota issues
@@ -161,12 +174,14 @@ export async function fetchInventorySnapshot(): Promise<InventorySnapshot> {
         ? { ...cached.variantOverrides, ...data.variantOverrides }
         : cached.variantOverrides;
 
+    const deletedHandles = Array.isArray(data.deletedHandles) ? data.deletedHandles : cached.deletedHandles;
     writeLocalCache(
       mergedStock,
       movements,
       purchaseOrders,
       customProducts,
-      variantOverrides
+      variantOverrides,
+      deletedHandles
     );
     return {
       stock: mergedStock,
@@ -174,6 +189,7 @@ export async function fetchInventorySnapshot(): Promise<InventorySnapshot> {
       purchaseOrders,
       customProducts,
       variantOverrides,
+      deletedHandles,
       mode: data.mode || "local-json",
     };
   } catch {
@@ -584,5 +600,95 @@ export async function deletePurchaseOrder(poId: string): Promise<{
     return { ok: true, purchaseOrders: nextPOs };
   } catch {
     return { ok: false };
+  }
+}
+
+
+export async function deleteVariantStock(params: {
+  variant: CatalogVariant;
+  productTitle: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  stock?: Record<string, VariantInventory>;
+  movements?: InventoryMovement[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "delete_stock",
+        variantId: params.variant.id,
+        productHandle: params.variant.productHandle,
+        productTitle: params.productTitle,
+        variantLabel: params.variant.label,
+        sku: params.variant.scanCode,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || "Could not delete stock." };
+
+    const cached = readLocalInventoryCache();
+    const nextStock = data.stock ? normalizeStockMap(data.stock) : { ...cached.stock, [params.variant.id]: data.balance };
+    const nextMovements = Array.isArray(data.movements) ? data.movements : [data.movement, ...cached.movements];
+
+    writeLocalCache(nextStock, nextMovements, cached.purchaseOrders, cached.customProducts, cached.variantOverrides, cached.deletedHandles);
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      variantId: params.variant.id,
+      balance: data.balance,
+      movement: data.movement,
+      stock: nextStock,
+      movements: nextMovements,
+      purchaseOrders: cached.purchaseOrders,
+      customProducts: cached.customProducts,
+      variantOverrides: cached.variantOverrides,
+      deletedHandles: cached.deletedHandles,
+      timestamp: Date.now(),
+    });
+    return { ok: true, stock: nextStock, movements: nextMovements };
+  } catch {
+    return { ok: false, error: "Network error — could not delete stock." };
+  }
+}
+
+export async function deleteProduct(handle: string): Promise<{
+  ok: boolean;
+  error?: string;
+  customProducts?: CustomProductInput[];
+  deletedHandles?: string[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "delete_product", handle }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || "Could not delete product." };
+
+    const cached = readLocalInventoryCache();
+    const nextCustom = Array.isArray(data.customProducts)
+      ? data.customProducts
+      : cached.customProducts.filter((p) => p.handle !== handle);
+    const nextDeleted = Array.isArray(data.deletedHandles)
+      ? data.deletedHandles
+      : Array.from(new Set([...cached.deletedHandles, handle]));
+
+    writeLocalCache(cached.stock, cached.movements, cached.purchaseOrders, nextCustom, cached.variantOverrides, nextDeleted);
+    broadcastInventoryUpdate({
+      type: "INVENTORY_UPDATED",
+      stock: cached.stock,
+      movements: cached.movements,
+      purchaseOrders: cached.purchaseOrders,
+      customProducts: nextCustom,
+      variantOverrides: cached.variantOverrides,
+      deletedHandles: nextDeleted,
+      timestamp: Date.now(),
+    });
+    return { ok: true, customProducts: nextCustom, deletedHandles: nextDeleted };
+  } catch {
+    return { ok: false, error: "Network error — could not delete product." };
   }
 }
