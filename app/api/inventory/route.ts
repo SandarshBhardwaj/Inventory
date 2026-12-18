@@ -132,6 +132,10 @@ async function readStore(): Promise<{
       deletedVariantIds: Array.isArray(parsed.deletedVariantIds)
         ? parsed.deletedVariantIds
         : [],
+        dimensions:
+        parsed.dimensions && typeof parsed.dimensions === "object"
+          ? parsed.dimensions
+          : {},
     };
     memoryStore = store;
     return { store, mode: "local-json" };
