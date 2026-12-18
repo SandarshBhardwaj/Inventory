@@ -22,6 +22,8 @@ export const PO_CACHE_KEY = "mazia-inventory-pos-v4";
 export const CUSTOM_PRODUCTS_CACHE_KEY = "mazia-custom-products-v4";
 export const VARIANT_OVERRIDES_CACHE_KEY = "mazia-variant-overrides-v4";
 export const DELETED_HANDLES_CACHE_KEY = "mazia-deleted-handles-v4";
+export const EXTRA_VARIANTS_CACHE_KEY = "mazia-extra-variants-v4";
+export const DELETED_VARIANTS_CACHE_KEY = "mazia-deleted-variants-v4";
 export const INVENTORY_CHANNEL_NAME = "mazia-inventory-live-sync";
 
 export type InventorySnapshot = {
@@ -31,6 +33,8 @@ export type InventorySnapshot = {
   customProducts: CustomProductInput[];
   variantOverrides: Record<string, VariantOverride>;
   deletedHandles: string[];
+  extraVariants: Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>;
+  deletedVariantIds: string[];
   mode: "google-sheets" | "local-json" | "memory" | "local-cache";
 };
 
@@ -86,6 +90,8 @@ export function readLocalInventoryCache(): InventorySnapshot {
       customProducts,
       variantOverrides,
       deletedHandles: Array.isArray(deletedHandles) ? deletedHandles : [],
+      extraVariants: (() => { try { return JSON.parse(localStorage.getItem(EXTRA_VARIANTS_CACHE_KEY) || "{}"); } catch { return {}; } })(),
+      deletedVariantIds: (() => { try { return JSON.parse(localStorage.getItem(DELETED_VARIANTS_CACHE_KEY) || "[]"); } catch { return []; } })(),
       mode: "local-cache",
     };
   } catch {
@@ -96,6 +102,8 @@ export function readLocalInventoryCache(): InventorySnapshot {
       customProducts: [],
       variantOverrides: {},
       deletedHandles: [],
+      extraVariants: {},
+      deletedVariantIds: [],
       mode: "local-cache",
     };
   }
@@ -190,6 +198,8 @@ export async function fetchInventorySnapshot(): Promise<InventorySnapshot> {
       customProducts,
       variantOverrides,
       deletedHandles,
+      extraVariants: data.extraVariants || cached.extraVariants || {},
+      deletedVariantIds: Array.isArray(data.deletedVariantIds) ? data.deletedVariantIds : (cached.deletedVariantIds || []),
       mode: data.mode || "local-json",
     };
   } catch {
@@ -690,5 +700,70 @@ export async function deleteProduct(handle: string): Promise<{
     return { ok: true, customProducts: nextCustom, deletedHandles: nextDeleted };
   } catch {
     return { ok: false, error: "Network error — could not delete product." };
+  }
+}
+
+
+export async function addVariantToProduct(params: {
+  productHandle: string;
+  label: string;
+  sku?: string;
+  finish?: string;
+  image?: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  extraVariants?: Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>;
+  deletedVariantIds?: string[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "add_variant", ...params }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || "Could not add variant." };
+    try {
+      localStorage.setItem(EXTRA_VARIANTS_CACHE_KEY, JSON.stringify(data.extraVariants || {}));
+    } catch {}
+    return {
+      ok: true,
+      extraVariants: data.extraVariants || {},
+      deletedVariantIds: data.deletedVariantIds || [],
+    };
+  } catch {
+    return { ok: false, error: "Network error — could not add variant." };
+  }
+}
+
+export async function deleteVariantFromProduct(params: {
+  variantId: string;
+  productHandle: string;
+}): Promise<{
+  ok: boolean;
+  error?: string;
+  extraVariants?: Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>;
+  deletedVariantIds?: string[];
+}> {
+  try {
+    const res = await fetch("/api/inventory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "delete_variant", ...params }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { ok: false, error: data.error || "Could not delete variant." };
+    try {
+      localStorage.setItem(EXTRA_VARIANTS_CACHE_KEY, JSON.stringify(data.extraVariants || {}));
+      localStorage.setItem(DELETED_VARIANTS_CACHE_KEY, JSON.stringify(data.deletedVariantIds || []));
+    } catch {}
+    return {
+      ok: true,
+      extraVariants: data.extraVariants || {},
+      deletedVariantIds: data.deletedVariantIds || [],
+    };
+  } catch {
+    return { ok: false, error: "Network error — could not delete variant." };
   }
 }

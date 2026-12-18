@@ -16,7 +16,9 @@ import {
 import {
   addCustomProduct,
   CUSTOM_PRODUCTS_CACHE_KEY,
+  addVariantToProduct,
   deleteProduct,
+  deleteVariantFromProduct,
   deleteVariantStock,
   fetchInventorySnapshot,
   INVENTORY_CHANNEL_NAME,
@@ -74,7 +76,14 @@ export default function Workspace() {
   const [authChecked, setAuthChecked] = useState(false);
   const [staffEmail, setStaffEmail] = useState("MAZIA Staff");
 
-  const [active, setActive] = useState("overview");
+  const [active, setActive] = useState(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return sessionStorage.getItem("mazia_active_tab") || "overview";
+      } catch {}
+    }
+    return "overview";
+  });
   const [, startTabTransition] = useTransition();
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
@@ -95,6 +104,13 @@ export default function Workspace() {
     Record<string, VariantOverride>
   >({});
   const [deletedHandles, setDeletedHandles] = useState<string[]>([]);
+  const [extraVariants, setExtraVariants] = useState<Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>>({});
+  const [deletedVariantIds, setDeletedVariantIds] = useState<string[]>([]);
+  const [showAddVariantForm, setShowAddVariantForm] = useState(false);
+  const [newVarLabel, setNewVarLabel] = useState("");
+  const [newVarSku, setNewVarSku] = useState("");
+  const [newVarFinish, setNewVarFinish] = useState("");
+  const [addingVariant, setAddingVariant] = useState(false);
   const [modalOrigin, setModalOrigin] = useState<{ x: string; y: string }>({
     x: "50%",
     y: "50%",
@@ -102,8 +118,8 @@ export default function Workspace() {
   const [catalogViewMode, setCatalogViewMode] = useState<"grid" | "carousel">("grid");
 
   const products = useMemo(
-    () => buildMergedCatalog(customProducts, variantOverrides, deletedHandles),
-    [customProducts, variantOverrides, deletedHandles]
+    () => buildMergedCatalog(customProducts, variantOverrides, deletedHandles, extraVariants, deletedVariantIds),
+    [customProducts, variantOverrides, deletedHandles, extraVariants, deletedVariantIds]
   );
 
   const selectedProduct = useMemo(() => {
@@ -117,9 +133,15 @@ export default function Workspace() {
   const [syncMode, setSyncMode] = useState<string>("loading");
 
   // Overview stage drill-down
-  const [activeStageDrill, setActiveStageDrill] = useState<StageKey | null>(
-    null
-  );
+  const [activeStageDrill, setActiveStageDrill] = useState<StageKey | null>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = sessionStorage.getItem("mazia_active_stage") as StageKey | null;
+        if (saved && ["raw", "polish", "rfd", "reject", "rto"].includes(saved)) return saved;
+      } catch {}
+    }
+    return null;
+  });
   const [drillOnlyInStock, setDrillOnlyInStock] = useState<boolean>(true);
   const [drillSearch, setDrillSearch] = useState<string>("");
   const deferredDrillSearch = useDeferredValue(drillSearch);
@@ -219,11 +241,16 @@ export default function Workspace() {
 
   const refreshInventory = useCallback(async () => {
     const snap = await fetchInventorySnapshot();
-    const fingerprint = `${snap.movements[0]?.id || ""}|${snap.movements.length}|${
-      snap.purchaseOrders?.length || 0
-    }|${snap.customProducts?.length || 0}|${
-      Object.keys(snap.variantOverrides || {}).length
-    }|${Object.keys(snap.stock || {}).length}|${snap.mode}`;
+    const fingerprint = JSON.stringify({
+      stock: snap.stock,
+      mvId: snap.movements[0]?.id || "",
+      poCount: snap.purchaseOrders?.length || 0,
+      cpCount: snap.customProducts?.length || 0,
+      ovCount: Object.keys(snap.variantOverrides || {}).length,
+      evCount: Object.keys(snap.extraVariants || {}).length,
+      dvCount: (snap.deletedVariantIds || []).length,
+      mode: snap.mode,
+    });
 
     if (fingerprint === lastFingerprintRef.current) {
       return;
@@ -251,6 +278,8 @@ export default function Workspace() {
     setCustomProducts(snap.customProducts || []);
     setVariantOverrides(snap.variantOverrides || {});
     setDeletedHandles(snap.deletedHandles || []);
+    setExtraVariants(snap.extraVariants || {});
+    setDeletedVariantIds(snap.deletedVariantIds || []);
     setSyncMode(snap.mode);
   }, [markVariantUpdated]);
 
@@ -319,7 +348,7 @@ export default function Workspace() {
       if (document.visibilityState === "visible") {
         refreshInventory();
       }
-    }, 15000);
+    }, 5000);
 
     return () => {
       if (bc) bc.close();
@@ -413,6 +442,7 @@ export default function Workspace() {
       setActiveStageDrill(null);
       return;
     }
+    try { sessionStorage.setItem("mazia_active_stage", stageKey); } catch {}
     setActiveStageDrill(stageKey);
     setDrillSearch("");
     setDrillOnlyInStock(totals.byStage[stageKey] > 0);
@@ -501,6 +531,7 @@ export default function Workspace() {
   }, [products, deferredSearch]);
 
   function navigate(section: string) {
+    try { sessionStorage.setItem("mazia_active_tab", section); } catch {}
     startTabTransition(() => {
       setActive(section);
       setSelectedProductHandle(null);
@@ -588,6 +619,49 @@ export default function Workspace() {
     const cx = Math.round(rect.left + rect.width / 2);
     const cy = Math.round(rect.top + rect.height / 2);
     setModalOrigin({ x: `${cx}px`, y: `${cy}px` });
+  }
+
+  async function handleAddVariantSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedProduct || !newVarLabel.trim() || addingVariant) return;
+    setAddingVariant(true);
+    setSkuEditFeedback(null);
+    const res = await addVariantToProduct({
+      productHandle: selectedProduct.handle,
+      label: newVarLabel.trim(),
+      sku: newVarSku.trim() || undefined,
+      finish: newVarFinish.trim() || selectedProduct.finish,
+    });
+    setAddingVariant(false);
+    if (!res.ok) {
+      setSkuEditFeedback({ type: "error", text: res.error || "Could not add variant." });
+      return;
+    }
+    if (res.extraVariants) setExtraVariants(res.extraVariants);
+    if (res.deletedVariantIds) setDeletedVariantIds(res.deletedVariantIds);
+    setNewVarLabel("");
+    setNewVarSku("");
+    setNewVarFinish("");
+    setShowAddVariantForm(false);
+    setSkuEditFeedback({ type: "success", text: `Added new variant "${newVarLabel.trim()}".` });
+  }
+
+  async function handleDeleteVariant(variant: CatalogVariant, productHandle: string) {
+    const confirmed = window.confirm(
+      `Delete variant "${variant.label}" (${variant.scanCode}) from this product?`
+    );
+    if (!confirmed) return;
+    const res = await deleteVariantFromProduct({
+      variantId: variant.id,
+      productHandle,
+    });
+    if (!res.ok) {
+      setSkuEditFeedback({ type: "error", text: res.error || "Could not delete variant." });
+      return;
+    }
+    if (res.extraVariants) setExtraVariants(res.extraVariants);
+    if (res.deletedVariantIds) setDeletedVariantIds(res.deletedVariantIds);
+    setSkuEditFeedback({ type: "success", text: `Removed variant "${variant.label}".` });
   }
 
   async function handleDeleteVariantStock(variant: CatalogVariant, productTitle: string) {
@@ -1424,7 +1498,59 @@ export default function Workspace() {
                               Variants ({selectedProduct.variants.length})
                             </h3>
                           </div>
+                          <button
+                            type="button"
+                            className="secondary-action"
+                            style={{ height: 34, padding: "0 13px", fontSize: 11.5 }}
+                            onClick={() => setShowAddVariantForm((v) => !v)}
+                          >
+                            {showAddVariantForm ? "Cancel" : "+ Add Variant"}
+                          </button>
                         </div>
+
+                        {showAddVariantForm && (
+                          <form
+                            className="inline-sku-editor"
+                            onSubmit={handleAddVariantSubmit}
+                            style={{ marginTop: 0 }}
+                          >
+                            <div className="po-row-3">
+                              <div className="po-field">
+                                <label>VARIANT LABEL *</label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. Large / Walnut"
+                                  value={newVarLabel}
+                                  onChange={(e) => setNewVarLabel(e.target.value)}
+                                  required
+                                />
+                              </div>
+                              <div className="po-field">
+                                <label>SKU (OPTIONAL)</label>
+                                <input
+                                  type="text"
+                                  placeholder="e.g. MZ-TL-99-L"
+                                  value={newVarSku}
+                                  onChange={(e) => setNewVarSku(e.target.value)}
+                                />
+                              </div>
+                              <div className="po-field">
+                                <label>FINISH</label>
+                                <input
+                                  type="text"
+                                  placeholder={selectedProduct.finish}
+                                  value={newVarFinish}
+                                  onChange={(e) => setNewVarFinish(e.target.value)}
+                                />
+                              </div>
+                            </div>
+                            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10 }}>
+                              <button type="submit" className="primary-action" disabled={addingVariant}>
+                                {addingVariant ? "Adding..." : "Save Variant"}
+                              </button>
+                            </div>
+                          </form>
+                        )}
 
                         {skuEditFeedback && (
                           <p
@@ -1556,6 +1682,19 @@ export default function Workspace() {
                                   }
                                 >
                                   Delete Stock
+                                </button>
+
+                                <button
+                                  type="button"
+                                  className="pm-danger-btn"
+                                  onClick={() =>
+                                    handleDeleteVariant(
+                                      variant,
+                                      selectedProduct.handle
+                                    )
+                                  }
+                                >
+                                  Delete Variant
                                 </button>
 
                                 <a

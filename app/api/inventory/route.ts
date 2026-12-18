@@ -26,6 +26,8 @@ type InventoryStore = {
   customProducts: CustomProductInput[];
   variantOverrides: Record<string, VariantOverride>;
   deletedHandles: string[];
+  extraVariants: Record<string, { id: string; productHandle: string; sku: string | null; label: string; finish?: string; image?: string | null }[]>;
+  deletedVariantIds: string[];
 };
 
 const STORE_PATH = path.join(process.cwd(), "data", "inventory-store.json");
@@ -38,6 +40,8 @@ let memoryStore: InventoryStore = {
   customProducts: [],
   variantOverrides: {},
   deletedHandles: [],
+  extraVariants: {},
+  deletedVariantIds: [],
 };
 
 const ALLOWED_TRANSITIONS: Record<StageKey, StageKey[]> = {
@@ -79,6 +83,12 @@ async function readStore(): Promise<{
           deletedHandles: Array.isArray(data.deletedHandles)
             ? data.deletedHandles
             : memoryStore.deletedHandles,
+          extraVariants: data.extraVariants && typeof data.extraVariants === "object"
+            ? data.extraVariants
+            : memoryStore.extraVariants,
+          deletedVariantIds: Array.isArray(data.deletedVariantIds)
+            ? data.deletedVariantIds
+            : memoryStore.deletedVariantIds,
         };
         memoryStore = store;
         return { store, mode: "google-sheets" };
@@ -110,6 +120,12 @@ async function readStore(): Promise<{
           : {},
       deletedHandles: Array.isArray(parsed.deletedHandles)
         ? parsed.deletedHandles
+        : [],
+      extraVariants: parsed.extraVariants && typeof parsed.extraVariants === "object"
+        ? parsed.extraVariants
+        : {},
+      deletedVariantIds: Array.isArray(parsed.deletedVariantIds)
+        ? parsed.deletedVariantIds
         : [],
     };
     memoryStore = store;
@@ -156,6 +172,8 @@ export async function GET() {
     customProducts: store.customProducts,
     variantOverrides: store.variantOverrides,
     deletedHandles: store.deletedHandles,
+    extraVariants: store.extraVariants,
+    deletedVariantIds: store.deletedVariantIds,
     mode,
   });
 }
@@ -188,6 +206,84 @@ export async function POST(request: Request) {
     const now = new Date().toISOString();
     const todayIso = now.slice(0, 10);
 
+
+
+    // -------------------------------------------------------------------------
+    // BRANCH: Add Variant to an Existing Product
+    // -------------------------------------------------------------------------
+    if (body.kind === "add_variant") {
+      const productHandle = String(body.productHandle || "").trim();
+      const label = String(body.label || "").trim();
+      const cleanedSku = cleanSkuValue(body.sku);
+      const finish = String(body.finish || "").trim() || undefined;
+      const image = String(body.image || "").trim() || null;
+
+      if (!productHandle || !label) {
+        return NextResponse.json(
+          { error: "Product handle and variant label are required." },
+          { status: 400 }
+        );
+      }
+
+      const newVariant = {
+        id: `${productHandle}::extra_${Date.now().toString(36)}`,
+        productHandle,
+        sku: cleanedSku,
+        label,
+        finish,
+        image,
+      };
+
+      const existing = store.extraVariants[productHandle] || [];
+      store.extraVariants[productHandle] = [...existing, newVariant];
+
+      const mode = await writeStore(store, {
+        action: "add_variant",
+        variant: newVariant,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        variant: newVariant,
+        extraVariants: store.extraVariants,
+        deletedVariantIds: store.deletedVariantIds,
+        mode,
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // BRANCH: Delete Variant from an Existing Product
+    // -------------------------------------------------------------------------
+    if (body.kind === "delete_variant") {
+      const variantId = String(body.variantId || "").trim();
+      const productHandle = String(body.productHandle || "").trim();
+      if (!variantId) {
+        return NextResponse.json({ error: "Variant ID is required." }, { status: 400 });
+      }
+
+      if (productHandle && store.extraVariants[productHandle]) {
+        store.extraVariants[productHandle] = store.extraVariants[productHandle].filter(
+          (v) => v.id !== variantId
+        );
+      }
+      if (!store.deletedVariantIds.includes(variantId)) {
+        store.deletedVariantIds = [...store.deletedVariantIds, variantId];
+      }
+
+      const mode = await writeStore(store, {
+        action: "delete_variant",
+        variantId,
+        productHandle,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        variantId,
+        extraVariants: store.extraVariants,
+        deletedVariantIds: store.deletedVariantIds,
+        mode,
+      });
+    }
 
     // -------------------------------------------------------------------------
     // BRANCH: Delete / Reset Stock for a Variant (zeros all 5 stages + logs audit)

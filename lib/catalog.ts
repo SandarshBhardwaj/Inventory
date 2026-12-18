@@ -302,14 +302,27 @@ export function getAllProducts(): CatalogProduct[] {
   return staticCatalogList;
 }
 
+export type ExtraVariantInput = {
+  id: string;
+  productHandle: string;
+  sku: string | null;
+  label: string;
+  finish?: string;
+  image?: string | null;
+};
+
 export function buildMergedCatalog(
   customProducts: CustomProductInput[] = [],
   variantOverrides: Record<string, VariantOverride> = {},
-  deletedHandles: string[] = []
+  deletedHandles: string[] = [],
+  extraVariants: Record<string, ExtraVariantInput[]> = {},
+  deletedVariantIds: string[] = []
 ): CatalogProduct[] {
   const hasOverrides = Object.keys(variantOverrides).length > 0;
   const deletedSet = new Set(deletedHandles);
-  if (customProducts.length === 0 && !hasOverrides && deletedSet.size === 0) {
+  const deletedVarSet = new Set(deletedVariantIds);
+  const hasExtras = Object.keys(extraVariants).length > 0;
+  if (customProducts.length === 0 && !hasOverrides && deletedSet.size === 0 && !hasExtras && deletedVarSet.size === 0) {
     return staticCatalogList;
   }
 
@@ -343,9 +356,51 @@ export function buildMergedCatalog(
           };
         });
 
-        return { ...product, variants: updatedVariants };
+        const extraList = (extraVariants[product.handle] || []).map((ev, eIdx) => {
+          const ov = variantOverrides[ev.id];
+          const rawSku = ov && Object.prototype.hasOwnProperty.call(ov, "sku") ? ov.sku : ev.sku;
+          const cleanSku = cleanSkuValue(rawSku);
+          const fallbackCode = `${product.shortCode}-E${eIdx + 1}`;
+          return {
+            id: ev.id,
+            productHandle: product.handle,
+            sku: cleanSku,
+            cleanSku,
+            scanCode: cleanSku || fallbackCode,
+            fallbackCode,
+            hasRealSku: Boolean(cleanSku),
+            label: ov?.label?.trim() || ev.label?.trim() || `Variant ${eIdx + 1}`,
+            finish: ov?.finish?.trim() || ev.finish?.trim() || product.finish,
+            image: ov?.image?.trim() || ev.image || product.image || null,
+            initialStock: 0,
+          };
+        });
+        const filteredVars = [...updatedVariants, ...extraList].filter((v) => !deletedVarSet.has(v.id));
+        return { ...product, variants: filteredVars };
       })
-    : staticCatalogList;
+    : staticCatalogList.map((product) => {
+        const extraList = (extraVariants[product.handle] || []).map((ev, eIdx) => {
+          const cleanSku = cleanSkuValue(ev.sku);
+          const fallbackCode = `${product.shortCode}-E${eIdx + 1}`;
+          return {
+            id: ev.id,
+            productHandle: product.handle,
+            sku: cleanSku,
+            cleanSku,
+            scanCode: cleanSku || fallbackCode,
+            fallbackCode,
+            hasRealSku: Boolean(cleanSku),
+            label: ev.label?.trim() || `Variant ${eIdx + 1}`,
+            finish: ev.finish?.trim() || product.finish,
+            image: ev.image || product.image || null,
+            initialStock: 0,
+          };
+        });
+        if (extraList.length === 0 && !product.variants.some((v) => deletedVarSet.has(v.id))) {
+          return product;
+        }
+        return { ...product, variants: [...product.variants, ...extraList].filter((v) => !deletedVarSet.has(v.id)) };
+      });
 
   if (customProducts.length === 0) return deletedSet.size ? mergedStatic.filter((p) => !deletedSet.has(p.handle)) : mergedStatic;
 
