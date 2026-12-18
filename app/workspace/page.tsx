@@ -1266,22 +1266,6 @@ export default function Workspace() {
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <div className="carousel-view-toggle" role="group" aria-label="Product view layout">
-                  <button
-                    type="button"
-                    className={catalogViewMode === "grid" ? "active" : ""}
-                    onClick={() => setCatalogViewMode("grid")}
-                  >
-                    Grid
-                  </button>
-                  <button
-                    type="button"
-                    className={catalogViewMode === "carousel" ? "active" : ""}
-                    onClick={() => setCatalogViewMode("carousel")}
-                  >
-                    Carousel
-                  </button>
-                </div>
                 <input
                 type="search"
                 className="po-table-search"
@@ -1685,7 +1669,7 @@ export default function Workspace() {
                   </div>
                 ) : (
                   <>
-                    <div className={catalogViewMode === "carousel" ? "product-carousel-track" : "product-grid"}>
+                    <div className="product-grid">
                     {(deferredCatalogQuery.trim()
                       ? filteredCatalogProducts
                       : filteredCatalogProducts.slice(0, productsPageLimit)

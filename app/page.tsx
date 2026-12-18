@@ -6,11 +6,12 @@ import { useRouter } from "next/navigation";
 export default function Home() {
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
   const router = useRouter();
 
   function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setLoading(true);
     try {
       sessionStorage.setItem(
         "mazia_staff_session",
@@ -20,81 +21,70 @@ export default function Home() {
         })
       );
     } catch {
-      // Ignore storage error
+      // Ignore storage errors
     }
     router.push("/workspace");
   }
 
   return (
-    <main className="login-page">
-      <section className="brand-panel">
-        <div className="brand-top">
-          <div className="brand-logo">MAZIA<span>.</span></div>
-          <span className="brand-label">INTERNAL OPERATIONS</span>
+    <main className="login-page-v2">
+      {/* LEFT EDITORIAL DARK SHOWCASE PANEL (DESKTOP) */}
+      <section className="login-hero-panel">
+        <div className="login-hero-top">
+          <div className="login-hero-brand">
+            MÂZIA<span>.</span>
+          </div>
+          <span className="login-hero-tag">INTERNAL OPERATIONS</span>
         </div>
 
-        <div className="brand-content">
-          <div className="brand-eyebrow">
-            <span className="eyebrow-line" />
-            INVENTORY MANAGEMENT
+        <div className="login-hero-body">
+          <div className="login-hero-eyebrow">
+            <span className="login-hero-line" />
+            INVENTORY &amp; DISPATCH OS
           </div>
 
           <h1>
-            Thoughtful spaces.
+            Crafted objects.
             <br />
-            <em>Thoughtful operations.</em>
+            <em>Precision operations.</em>
           </h1>
 
           <p>
-            A dedicated workspace for the people behind
-            every MAZIA creation. Manage inventory with
-            clarity, precision and ease.
+            Unified workspace for raw workshop tracking, polishing, QC, ready-for-dispatch stock,
+            inward purchase orders, and compact QR labeling.
           </p>
 
-          <div className="visual-art">
-            <div className="art-circle art-circle-one" />
-            <div className="art-circle art-circle-two" />
-            <div className="art-arch">
-              <div className="arch-inner" />
-            </div>
-            <div className="art-block art-block-one" />
-            <div className="art-block art-block-two" />
-            <div className="art-block art-block-three" />
-            <span className="art-caption">MAZIA HOME / EST. IN DETAIL</span>
+          <div className="login-stage-pills">
+            <span>Raw</span>
+            <span>Polish</span>
+            <span>RFD</span>
+            <span>RTO</span>
+            <span>PO Inward</span>
           </div>
         </div>
 
-        <div className="brand-footer">
-          <span>MAZIA HOME</span>
-          <span>MADE WITH INTENTION.</span>
+        <div className="login-hero-footer">
+          <span>MÂZIA HOME</span>
+          <span>MAZIACOMMERCE · V2.6</span>
         </div>
       </section>
 
-      <section className="login-panel">
-        <div className="login-top">
-          <span className="mobile-logo">MAZIA<span>.</span></span>
-          <span className="secure-label">
-            <span className="status-dot" />
-            STAFF ACCESS
+      {/* RIGHT CLEAN SIGN-IN SURFACE */}
+      <section className="login-form-panel">
+        <div className="login-form-top">
+          <span className="login-mobile-brand">
+            MÂZIA<span>.</span>
+          </span>
+          <span className="login-access-pill">
+            <i /> STAFF ACCESS
           </span>
         </div>
 
-        <div className="login-content">
-          <div className="login-icon">
-            <svg viewBox="0 0 24 24" fill="none">
-              <rect x="4" y="10" width="16" height="11" rx="2"
-                stroke="currentColor" strokeWidth="1.5" />
-              <path d="M8 10V7a4 4 0 0 1 8 0v3"
-                stroke="currentColor" strokeWidth="1.5"
-                strokeLinecap="round" />
-              <circle cx="12" cy="15" r="1.2" fill="currentColor" />
-            </svg>
-          </div>
-
+        <div className="login-form-card">
           <span className="login-eyebrow">WELCOME BACK</span>
-          <h2>Good to have<br />you here.</h2>
+          <h2>Sign in to workspace</h2>
           <p className="login-description">
-            Sign in to access the MAZIA inventory workspace.
+            Enter your staff credentials to manage inventory, POs, and QR labels.
           </p>
 
           <form onSubmit={handleLogin}>
@@ -131,25 +121,20 @@ export default function Home() {
               </div>
             </div>
 
-            <button className="login-button" type="submit" style={{ justifyContent: "center" }}>
-              <span>Sign in to workspace</span>
+            <button className="login-button" type="submit" disabled={loading}>
+              {loading ? "Opening workspace..." : "Sign in to workspace"}
             </button>
-
-            {message && (
-              <p className="login-message" role="status">{message}</p>
-            )}
           </form>
 
-          <div className="login-divider">
-            <span />
-            <span>AUTHORIZED PERSONNEL ONLY</span>
-            <span />
+          <div className="login-quick-scanner">
+            <span>Floor staff scanning a tag?</span>
+            <a href="/scan">Open Scanner</a>
           </div>
         </div>
 
-        <div className="login-bottom">
-          <span>© 2026 MAZIA HOME</span>
-          <span>INTERNAL SYSTEMS · V2.3</span>
+        <div className="login-form-bottom">
+          <span>© 2026 MÂZIA HOME</span>
+          <span>AUTHORIZED PERSONNEL ONLY</span>
         </div>
       </section>
     </main>

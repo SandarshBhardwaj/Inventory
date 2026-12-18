@@ -1601,3 +1601,239 @@ button {
   content-visibility: auto;
   contain-intrinsic-size: 190px;
 }
+
+
+/* =================================================
+   LOGIN PAGE V2 — OBSIDIAN EDITORIAL SPLIT (PC + MOBILE)
+   ================================================= */
+
+.login-page-v2 {
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  padding: 16px;
+  gap: 16px;
+  background: #f6f5f3;
+}
+
+.login-hero-panel {
+  border-radius: 26px;
+  padding: 36px 44px 30px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #f6f5f3;
+  background:
+    radial-gradient(circle at 85% 18%, rgba(139, 94, 52, 0.34), transparent 52%),
+    radial-gradient(circle at 12% 85%, rgba(255, 255, 255, 0.06), transparent 46%),
+    #111111;
+  box-shadow: 0 24px 60px rgba(17, 17, 17, 0.16);
+}
+
+.login-hero-top,
+.login-hero-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.login-hero-brand {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  color: #ffffff;
+}
+.login-hero-brand span { color: #c49363; }
+
+.login-hero-tag,
+.login-hero-footer {
+  font-size: 9px;
+  letter-spacing: 1.6px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.login-hero-body {
+  padding: 40px 0;
+}
+
+.login-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 1.7px;
+  color: #d4a373;
+  margin-bottom: 20px;
+}
+
+.login-hero-line {
+  width: 26px;
+  height: 1px;
+  background: #d4a373;
+}
+
+.login-hero-body h1 {
+  font-family: var(--font-display);
+  font-size: clamp(36px, 4vw, 56px);
+  font-weight: 400;
+  line-height: 1.12;
+  letter-spacing: -1px;
+  color: #ffffff;
+}
+
+.login-hero-body h1 em {
+  color: #d4a373;
+  font-style: italic;
+}
+
+.login-hero-body p {
+  max-width: 410px;
+  margin-top: 18px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.login-stage-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 28px;
+}
+
+.login-stage-pills span {
+  padding: 6px 13px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.login-form-panel {
+  border-radius: 26px;
+  padding: 36px 44px 30px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #ffffff;
+  border: 1px solid rgba(17, 17, 17, 0.08);
+  box-shadow: 0 18px 46px rgba(17, 17, 17, 0.05);
+}
+
+.login-form-top,
+.login-form-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.login-mobile-brand {
+  display: none;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: #111111;
+}
+.login-mobile-brand span { color: #8b5e34; }
+
+.login-access-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(17, 17, 17, 0.05);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  color: #111111;
+}
+.login-access-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8b5e34;
+}
+
+.login-form-card {
+  width: 100%;
+  max-width: 390px;
+  margin: auto;
+  padding: 32px 0;
+}
+
+.login-form-card h2 {
+  font-family: var(--font-display);
+  font-size: 36px;
+  font-weight: 400;
+  letter-spacing: -0.6px;
+  margin-top: 8px;
+  color: #111111;
+}
+
+.login-quick-scanner {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(17, 17, 17, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: #6f6d68;
+}
+
+.login-quick-scanner a {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(17, 17, 17, 0.14);
+  color: #111111;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.login-quick-scanner a:hover {
+  background: #111111;
+  color: #ffffff;
+}
+
+.login-form-bottom {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 1.4px;
+  color: #9b9993;
+}
+
+@media (max-width: 900px) {
+  .login-page-v2 {
+    grid-template-columns: 1fr;
+    padding: 0;
+    gap: 0;
+    background: #111111;
+  }
+  .login-hero-panel {
+    display: none;
+  }
+  .login-form-panel {
+    min-height: 100svh;
+    border-radius: 0;
+    border: 0;
+    padding: 24px 22px 26px;
+  }
+  .login-mobile-brand {
+    display: block;
+  }
+  .login-form-card {
+    padding: 36px 0;
+  }
+  .login-form-card h2 {
+    font-size: 32px;
+  }
+}

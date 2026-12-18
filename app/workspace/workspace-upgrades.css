@@ -344,9 +344,7 @@
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: rgba(17, 17, 17, 0.34);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(17, 17, 17, 0.56);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1456,4 +1454,95 @@
     flex: 0 0 74vw;
     max-width: 260px;
   }
+}
+
+
+/* =================================================
+   PO INWARD — FULL MOBILE COMPATIBILITY & CARD POLISH
+   ================================================= */
+
+@media (max-width: 768px) {
+  .po-inward-root {
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .po-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+  .po-kpi-card {
+    padding: 14px 12px;
+    border-radius: 16px;
+  }
+  .po-kpi-card strong {
+    font-size: 24px;
+    margin: 6px 0 3px;
+  }
+  .po-kpi-card:last-child {
+    grid-column: 1 / -1;
+  }
+  .po-form-card,
+  .po-details-card,
+  .po-table-card {
+    padding: 16px 14px;
+    border-radius: 18px;
+  }
+  .po-cat-pills {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .po-cat-pills button {
+    font-size: 11.5px;
+    height: 36px;
+  }
+  .po-field input,
+  .po-field select {
+    height: 44px;
+    font-size: 14px; /* Prevents iOS auto-zoom on focus */
+  }
+  .po-form-footer button {
+    width: 100%;
+    height: 46px;
+  }
+  .po-table-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .po-filter-pills {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .po-filter-pills button {
+    flex: 0 0 auto;
+  }
+  .po-row-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* Remove heavy laggy transform-origin scaling on Product Detail modal for instant 120fps opening */
+.pm-studio-sheet {
+  animation: pmFastFade 0.14s ease-out !important;
+}
+@keyframes pmFastFade {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Crisp Editorial Product Cards */
+.product-card {
+  border-radius: 18px !important;
+  border: 1px solid rgba(17, 17, 17, 0.08) !important;
+  background: #ffffff !important;
+  box-shadow: 0 6px 20px rgba(17, 17, 17, 0.04) !important;
+}
+.product-card-image {
+  background: #f3f2ef !important;
+}
+.product-card-info h3 {
+  font-family: var(--font-display) !important;
+  font-size: 15px !important;
+  font-weight: 400 !important;
+  line-height: 1.3 !important;
 }
