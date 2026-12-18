@@ -1,5 +1,5 @@
 /**
- * MAZIA Inventory — Google Sheets Backend (v4)
+ * MAZIA Inventory — Google Sheets ERP Backend (v5)
  * Stage tabs (Col A=Name, B=Variant, C=SKU, D=Finish, E=Dimensions, F=Total Qty, G=Status):
  *   - Raw:       "Raw Inventory"
  *   - Polish:    "Polish product Inventory"
@@ -66,6 +66,84 @@ function normalizePOStatus(raw) {
   if (s.includes("partial")) return "Partial Fulfilled";
   if (s.includes("receiv")) return "Received";
   return "Pending";
+}
+
+function isRealSku(sku) {
+  const u = String(sku || "").trim().toUpperCase();
+  return u.length > 0 && u !== "NO SKU" && u !== "N/A";
+}
+
+// Strip shade/finish suffix to match base SKU in Raw/Polish (e.g. MZ-FL-86-DRM -> MZ-FL-86)
+function getBaseSku(sku) {
+  const s = String(sku || "").trim().toUpperCase();
+  return s.replace(/-(DRM|TPR|DRUM|TAPER)$/i, "");
+}
+
+function updateStageTabQuantity(ss, stageKey, sku, productTitle, variantLabel, qty) {
+  const sheetName = STAGE_TABS[stageKey];
+  if (!sheetName || !isRealSku(sku)) return;
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet) return;
+
+  const data = sheet.getDataRange().getValues();
+  const targetSku = String(sku).trim().toUpperCase();
+  const baseSku = getBaseSku(targetSku);
+  let foundRow = -1;
+  let fallbackRow = -1;
+
+  for (let i = 1; i < data.length; i++) {
+    const rowSku = String(data[i][2] || "").trim().toUpperCase();
+    if (!rowSku) continue;
+    if (rowSku === targetSku) {
+      foundRow = i + 1;
+      break;
+    }
+    if (fallbackRow === -1 && baseSku && baseSku !== targetSku && rowSku === baseSku) {
+      fallbackRow = i + 1;
+    }
+  }
+
+  const rowToUpdate = foundRow > 0 ? foundRow : fallbackRow;
+  const safeQty = Math.max(0, Number(qty) || 0);
+  if (rowToUpdate > 0) {
+    sheet.getRange(rowToUpdate, 6).setValue(safeQty); // Col F: Total Quantity
+    sheet.getRange(rowToUpdate, 7).setValue(computeStatus(safeQty)); // Col G: Stock Status
+  } else {
+    sheet.appendRow([
+      productTitle || "",
+      variantLabel || "Default Title",
+      sku,
+      "",
+      "",
+      safeQty,
+      computeStatus(safeQty),
+    ]);
+  }
+}
+
+function upsertStockRow(stockSheet, variantId, sku, productTitle, variantLabel, balance, now) {
+  if (!variantId) return;
+  const data = stockSheet.getDataRange().getValues();
+  let foundRow = -1;
+  for (let i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === String(variantId)) { foundRow = i + 1; break; }
+  }
+  const rowValues = [
+    String(variantId), sku || "", productTitle || "", variantLabel || "",
+    Number(balance.raw) || 0, Number(balance.polish) || 0, Number(balance.rfd) || 0,
+    Number(balance.reject) || 0, Number(balance.rto) || 0, now,
+  ];
+  if (foundRow > 0) stockSheet.getRange(foundRow, 1, 1, rowValues.length).setValues([rowValues]);
+  else stockSheet.appendRow(rowValues);
+}
+
+function syncAllStageTabsForBalance(ss, sku, productTitle, variantLabel, balance) {
+  if (!isRealSku(sku) || !balance) return;
+  Object.keys(STAGE_TABS).forEach(function(stageKey) {
+    if (balance[stageKey] !== undefined) {
+      updateStageTabQuantity(ss, stageKey, sku, productTitle, variantLabel, balance[stageKey]);
+    }
+  });
 }
 
 function readSupplySheet(ss, name, kind) {
@@ -189,29 +267,14 @@ function upsertPORowByCategory(ss, po) {
   const sheet = getOrCreateSheet(ss, sheetName, headers);
   const rowValues = (isShade || isPkg)
     ? [
-        po.orderDate || "",
-        po.poNumber || "",
-        po.itemName || "",
-        po.variantLabel || "",
-        po.customSize || "",
-        po.sku || "",
-        po.sellerName || "",
-        Number(po.orderedQty) || 0,
-        po.status || "Pending",
-        po.deliveryDate || "",
-        po.receivedDate || "",
+        po.orderDate || "", po.poNumber || "", po.itemName || "", po.variantLabel || "",
+        po.customSize || "", po.sku || "", po.sellerName || "", Number(po.orderedQty) || 0,
+        po.status || "Pending", po.deliveryDate || "", po.receivedDate || "",
       ]
     : [
-        po.orderDate || "",
-        po.poNumber || "",
-        po.itemName || "",
-        po.variantLabel || "Default Title",
-        po.sku || "",
-        po.sellerName || "",
-        Number(po.orderedQty) || 0,
-        po.status || "Pending",
-        po.deliveryDate || "",
-        po.receivedDate || "",
+        po.orderDate || "", po.poNumber || "", po.itemName || "", po.variantLabel || "Default Title",
+        po.sku || "", po.sellerName || "", Number(po.orderedQty) || 0,
+        po.status || "Pending", po.deliveryDate || "", po.receivedDate || "",
       ];
 
   const poId = String(po.id || "");
@@ -278,25 +341,28 @@ function doGet(e) {
     for (let i = 1; i < values.length; i++) {
       const row = values[i];
       const sku = String(row[2] || "").trim();
-      if (!sku) continue;
+      if (!isRealSku(sku)) continue;
       const qty = Math.max(0, Number(row[5]) || 0);
       if (!stock[sku]) stock[sku] = emptyStageObj();
       stock[sku][stageKey] = qty;
     }
   });
 
+  // Overlay any Inventory_Stock snapshots saved by the web app
   const stockValues = stockSheet.getDataRange().getValues();
   for (let i = 1; i < stockValues.length; i++) {
     const row = stockValues[i];
     if (!row[0]) continue;
-    stock[String(row[0])] = {
-      raw: Number(row[4]) || 0,
-      polish: Number(row[5]) || 0,
-      rfd: Number(row[6]) || 0,
-      reject: Number(row[7]) || 0,
-      rto: Number(row[8]) || 0,
+    const obj = {
+      raw: Math.max(0, Number(row[4]) || 0),
+      polish: Math.max(0, Number(row[5]) || 0),
+      rfd: Math.max(0, Number(row[6]) || 0),
+      reject: Math.max(0, Number(row[7]) || 0),
+      rto: Math.max(0, Number(row[8]) || 0),
       updatedAt: String(row[9] || ""),
     };
+    stock[String(row[0])] = obj;
+    if (isRealSku(row[1])) stock[String(row[1]).trim()] = obj;
   }
 
   const shades = readSupplySheet(ss, SHADE_SHEET_NAME, "shade");
@@ -327,22 +393,6 @@ function doGet(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function upsertStockRow(stockSheet, variantId, sku, productTitle, variantLabel, balance, now) {
-  if (!variantId) return;
-  const data = stockSheet.getDataRange().getValues();
-  let foundRow = -1;
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0]) === String(variantId)) { foundRow = i + 1; break; }
-  }
-  const rowValues = [
-    String(variantId), sku || "", productTitle || "", variantLabel || "",
-    Number(balance.raw) || 0, Number(balance.polish) || 0, Number(balance.rfd) || 0,
-    Number(balance.reject) || 0, Number(balance.rto) || 0, now,
-  ];
-  if (foundRow > 0) stockSheet.getRange(foundRow, 1, 1, rowValues.length).setValues([rowValues]);
-  else stockSheet.appendRow(rowValues);
-}
-
 function doPost(e) {
   const payload = JSON.parse(e.postData.contents);
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -356,9 +406,19 @@ function doPost(e) {
   ]);
   const now = new Date().toISOString();
 
-  if (payload.action === "create_po" && Array.isArray(payload.purchaseOrders)) {
-    for (let i = 0; i < payload.purchaseOrders.length; i++) {
-      upsertPORowByCategory(ss, payload.purchaseOrders[i]);
+  if (payload.action === "create_po") {
+    const pos = payload.purchaseOrders || [];
+    const mvs = payload.movements || [];
+    for (let i = 0; i < pos.length; i++) upsertPORowByCategory(ss, pos[i]);
+    for (let j = 0; j < mvs.length; j++) {
+      const m = mvs[j];
+      const b = m.balanceAfter || emptyStageObj();
+      upsertStockRow(stockSheet, m.variantId, m.sku, m.productTitle, m.variantLabel, b, now);
+      syncAllStageTabsForBalance(ss, m.sku, m.productTitle, m.variantLabel, b);
+      logSheet.appendRow([
+        m.id, m.timestamp, m.sku, m.productTitle, m.variantLabel, m.action, m.stage, m.targetStage || "",
+        m.quantity, m.reason || "", m.note || "", b.raw, b.polish, b.rfd, b.reject, b.rto, m.variantId, m.productHandle,
+      ]);
     }
     return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
   }
@@ -370,7 +430,18 @@ function doPost(e) {
 
   if (payload.action === "receive_po" && payload.po) {
     upsertPORowByCategory(ss, payload.po);
-    if (payload.balance) upsertStockRow(stockSheet, payload.variantId, payload.sku, payload.productTitle, payload.variantLabel, payload.balance, now);
+    if (payload.balance) {
+      upsertStockRow(stockSheet, payload.variantId, payload.sku, payload.productTitle, payload.variantLabel, payload.balance, now);
+      syncAllStageTabsForBalance(ss, payload.sku, payload.productTitle, payload.variantLabel, payload.balance);
+    }
+    if (payload.movement) {
+      const m = payload.movement;
+      const b = m.balanceAfter || emptyStageObj();
+      logSheet.appendRow([
+        m.id, m.timestamp, m.sku, m.productTitle, m.variantLabel, m.action, m.stage, m.targetStage || "",
+        m.quantity, m.reason || "", m.note || "", b.raw, b.polish, b.rfd, b.reject, b.rto, m.variantId, m.productHandle,
+      ]);
+    }
     return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
   }
 
@@ -388,14 +459,14 @@ function doPost(e) {
 
   if (payload.balance) {
     upsertStockRow(stockSheet, payload.variantId, payload.sku, payload.productTitle, payload.variantLabel, payload.balance, now);
+    syncAllStageTabsForBalance(ss, payload.sku, payload.productTitle, payload.variantLabel, payload.balance);
   }
   if (payload.movement) {
-    const b = payload.movement.balanceAfter || emptyStageObj();
+    const m = payload.movement;
+    const b = m.balanceAfter || emptyStageObj();
     logSheet.appendRow([
-      payload.movement.id, payload.movement.timestamp, payload.movement.sku, payload.movement.productTitle,
-      payload.movement.variantLabel, payload.movement.action, payload.movement.stage, payload.movement.targetStage || "",
-      payload.movement.quantity, payload.movement.reason || "", payload.movement.note || "",
-      b.raw, b.polish, b.rfd, b.reject, b.rto, payload.movement.variantId, payload.movement.productHandle,
+      m.id, m.timestamp, m.sku, m.productTitle, m.variantLabel, m.action, m.stage, m.targetStage || "",
+      m.quantity, m.reason || "", m.note || "", b.raw, b.polish, b.rfd, b.reject, b.rto, m.variantId, m.productHandle,
     ]);
   }
 

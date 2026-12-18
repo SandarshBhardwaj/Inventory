@@ -440,6 +440,24 @@ function ProductLandingContent() {
     });
   }
 
+
+  // When a Set variant (e.g. D-1020-SET or "Set of 2") is selected, apply equal qty to each component variant
+  function getSetComponentVariants(prod: typeof product, activeVar: typeof selectedVariant) {
+    if (!prod || !activeVar) return [];
+    const isSet =
+      /\bSET\b/i.test(activeVar.scanCode) ||
+      /\bset\s+of\b/i.test(activeVar.label);
+    if (!isSet) return [activeVar];
+
+    const singles = prod.variants.filter(
+      (v) =>
+        v.id !== activeVar.id &&
+        !/\bSET\b/i.test(v.scanCode) &&
+        !/\bset\s+of\b/i.test(v.label)
+    );
+    return singles.length > 0 ? singles : [activeVar];
+  }
+
   async function handleConfirm() {
     if (!product || !selectedVariant || saving) return;
     if (!Number.isInteger(quantity) || quantity < 1) {
@@ -463,18 +481,16 @@ function ProductLandingContent() {
         initialStatus: "Received",
         receivedDate: todayIso,
         note: note.trim() || undefined,
-        items: [
-          {
-            category: "Product",
-            productHandle: product.handle,
-            itemName: product.title,
-            variantId: selectedVariant.id,
-            variantLabel: selectedVariant.label,
-            sku: selectedVariant.scanCode,
-            orderedQty: quantity,
-            receivedQty: quantity,
-          },
-        ],
+        items: getSetComponentVariants(product, selectedVariant).map((tv) => ({
+          category: "Product" as const,
+          productHandle: product.handle,
+          itemName: product.title,
+          variantId: tv.id,
+          variantLabel: tv.label,
+          sku: tv.scanCode,
+          orderedQty: quantity,
+          receivedQty: quantity,
+        })),
       });
       setSaving(false);
 
@@ -513,16 +529,28 @@ function ProductLandingContent() {
     setSaving(true);
     setFeedback(null);
 
-    const res = await submitInventoryChange({
-      variant: selectedVariant,
-      productTitle: product.title,
-      action,
-      stage,
-      targetStage: action === "transfer" ? targetStage : undefined,
-      quantity,
-      reason,
-      note,
-    });
+    const targets = getSetComponentVariants(product, selectedVariant);
+    let lastRes: Awaited<ReturnType<typeof submitInventoryChange>> | null = null;
+    for (const tv of targets) {
+      const r = await submitInventoryChange({
+        variant: tv,
+        productTitle: product.title,
+        action,
+        stage,
+        targetStage: action === "transfer" ? targetStage : undefined,
+        quantity,
+        reason,
+        note: targets.length > 1 ? `Set ${selectedVariant.scanCode}${note ? " · " + note : ""}` : note,
+      });
+      if (!r.ok) {
+        lastRes = r;
+        break;
+      }
+      lastRes = r;
+      if (r.balance) setStockMap((prev) => ({ ...prev, [tv.id]: r.balance! }));
+      if (r.movement) setMovements((prev) => [r.movement!, ...prev]);
+    }
+    const res = lastRes || { ok: false, error: "Update failed." };
 
     setSaving(false);
 
