@@ -1079,11 +1079,18 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
                               </span>
                               <small>
                                 <span className="stage-pill-group" style={{ marginTop: 4 }}>
-                                  <span className="stage-pill stage-raw">Raw: {inventory.raw}</span>
-                                  <span className="stage-pill stage-polish">Polish: {inventory.polish}</span>
-                                  <span className="stage-pill stage-rfd">RFD: {inventory.rfd}</span>
-                                  <span className="stage-pill stage-reject">Reject: {inventory.reject}</span>
-                                  <span className="stage-pill stage-rto">RTO: {inventory.rto}</span>
+                                  <span className={`stage-pill stage-${activeStageDrill}`}>
+                                    {activeStageDrill === "raw"
+                                      ? "Raw"
+                                      : activeStageDrill === "polish"
+                                        ? "Polish"
+                                        : activeStageDrill === "rfd"
+                                          ? "RFD"
+                                          : activeStageDrill === "reject"
+                                            ? "Reject"
+                                            : "RTO"}
+                                    : {stageQty}
+                                  </span>
                                 </span>
                               </small>
                             </div>
