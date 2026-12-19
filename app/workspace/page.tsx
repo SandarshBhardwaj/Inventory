@@ -2109,6 +2109,18 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
       )}
 
       {/* FIXED 3-ITEM MOBILE BOTTOM BAR WITH SLIDING PILL */}
+      {(mobileMenuOpen || mobileAccountOpen) && (
+        <div
+          className="mobile-outside-backdrop"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setMobileAccountOpen(false);
+          }}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* FIXED 3-ITEM MOBILE BOTTOM BAR WITH SLIDING PILL */}
       {(() => {
         const activeNavIdx = mobileSearchOpen
           ? 1
@@ -2207,7 +2219,6 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
                       className={active === item.id ? "active" : ""}
                       onClick={() => navigate(item.id)}
                     >
-                      <span>{item.icon}</span>
                       {item.label}
                     </button>
                   ))}
