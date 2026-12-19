@@ -98,7 +98,9 @@ export default function Workspace() {
   const [selectedProductHandle, setSelectedProductHandle] = useState<string | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [pmPreviewVariantId, setPmPreviewVariantId] = useState<string | null>(null);
-
+const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [mobileAccountOpen, setMobileAccountOpen] = useState(false);
   // Runtime catalog extensions (added products & added/edited SKUs)
   const [customProducts, setCustomProducts] = useState<CustomProductInput[]>([]);
   const [variantOverrides, setVariantOverrides] = useState<Record<string, VariantOverride>>({});
@@ -513,6 +515,9 @@ export default function Workspace() {
       setEditingVariantId(null);
       setSkuEditFeedback(null);
       setProductsPageLimit(36);
+      setMobileMenuOpen(false);
+    setMobileSearchOpen(false);
+    setMobileAccountOpen(false);
       setSearch("");
     });
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
@@ -773,29 +778,49 @@ export default function Workspace() {
     <main className="workspace">
       {/* MOBILE STICKY TOPBAR */}
       <div className="mobile-topbar">
-        <div className="mobile-topbar-logo">
+        <button
+          type="button"
+          className="mobile-topbar-logo"
+          onClick={() => navigate("overview")}
+          style={{ background: "none", border: 0, padding: 0, cursor: "pointer" }}
+        >
           MÂZIA<span>.</span>
-        </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        </button>
+
+        <div style={{ display: "flex", gap: 8, alignItems: "center", position: "relative" }}>
           <a className="mobile-scan-pill" href="/scan">
             <span>⌖</span> Scan Tag
           </a>
           <button
             type="button"
-            onClick={handleSignOut}
-            style={{
-              height: 36,
-              padding: "0 11px",
-              borderRadius: 999,
-              border: "1px solid #dcdad0",
-              background: "#fff",
-              color: "#43463b",
-              fontSize: 11,
-              fontWeight: 600,
+            className="mobile-account-btn"
+            aria-label="Account"
+            onClick={() => {
+              setMobileAccountOpen((v) => !v);
+              setMobileMenuOpen(false);
             }}
           >
-            Sign Out
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
           </button>
+
+          {mobileAccountOpen && (
+            <div className="mobile-account-popover">
+              <div className="mobile-account-meta">
+                <strong>{staffEmail}</strong>
+                <span>{syncMode.toUpperCase()}</span>
+              </div>
+              <button
+                type="button"
+                className="mobile-account-signout"
+                onClick={handleSignOut}
+              >
+                Sign Out
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1991,23 +2016,157 @@ export default function Workspace() {
         </div>
       )}
 
-      {/* FIXED MOBILE BOTTOM TAB BAR */}
-      <nav
-        className="mobile-bottom-nav"
-        aria-label="Primary mobile navigation"
-        style={{ gridTemplateColumns: "repeat(7, 1fr)" }}
-      >
-        {sections.map((item) => (
+      
+      {/* MOBILE SEARCH OVERLAY (BLURRED BACKDROP + TOP EXPANDED SEARCH) */}
+      {mobileSearchOpen && (
+        <div
+          className="mobile-search-overlay"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileSearchOpen(false);
+          }}
+        >
+          <div className="mobile-search-sheet">
+            <div className="mobile-search-bar">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input
+                type="search"
+                autoFocus
+                placeholder="Search pages, products, SKUs..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setMobileSearchOpen(false);
+                }}
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="mobile-search-results">
+              {search.trim() ? (
+                <>
+                  {sections
+                    .filter((s) => s.label.toLowerCase().includes(search.trim().toLowerCase()))
+                    .map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className="mobile-search-item"
+                        onClick={() => {
+                          navigate(s.id);
+                          setSearch("");
+                        }}
+                      >
+                        <span className="mobile-search-icon">{s.icon}</span>
+                        <div>
+                          <strong>{s.label}</strong>
+                          <small>Page</small>
+                        </div>
+                      </button>
+                    ))}
+                  {searchResults.map((result, index) => (
+                    <button
+                      key={`${result.product.handle}-${result.variant?.id ?? "p"}-${index}`}
+                      type="button"
+                      className="mobile-search-item"
+                      onClick={() => {
+                        openSearchResult(result);
+                        setMobileSearchOpen(false);
+                      }}
+                    >
+                      <div className="mobile-search-thumb">
+                        {result.variant?.image || result.product.image ? (
+                          <img
+                            src={result.variant?.image || result.product.image || ""}
+                            alt={result.product.title}
+                          />
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </div>
+                      <div>
+                        <strong>{result.product.title}</strong>
+                        <small>{result.matchedValue}</small>
+                      </div>
+                    </button>
+                  ))}
+                </>
+              ) : (
+                <div className="mobile-search-hint">
+                  Type a page name, product, or SKU to jump directly.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FIXED 3-ITEM MOBILE BOTTOM BAR */}
+      <nav className="mobile-bottom-nav mobile-bottom-minimal" aria-label="Primary mobile navigation">
+        <button
+          type="button"
+          className={`mobile-po-link ${active === "po-inward" ? "active" : ""}`}
+          onClick={() => navigate("po-inward")}
+        >
+          PO Inward
+        </button>
+
+        <button
+          type="button"
+          className="mobile-search-trigger"
+          aria-label="Search pages and products"
+          onClick={() => {
+            setMobileSearchOpen(true);
+            setMobileMenuOpen(false);
+            setMobileAccountOpen(false);
+          }}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+        </button>
+
+        <div className="mobile-menu-anchor">
           <button
-            key={item.id}
             type="button"
-            className={`mobile-tab ${active === item.id ? "active" : ""}`}
-            onClick={() => navigate(item.id)}
+            className={`mobile-menu-trigger ${mobileMenuOpen ? "active" : ""}`}
+            aria-label="Open navigation menu"
+            onClick={() => {
+              setMobileMenuOpen((v) => !v);
+              setMobileAccountOpen(false);
+            }}
           >
-            <span className="mobile-tab-icon">{item.icon}</span>
-            <span>{item.mobileLabel}</span>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
+              <line x1="4" y1="7" x2="20" y2="7" />
+              <line x1="4" y1="12" x2="20" y2="12" />
+              <line x1="4" y1="17" x2="20" y2="17" />
+            </svg>
           </button>
-        ))}
+
+          {mobileMenuOpen && (
+            <div className="mobile-dropup-menu">
+              {sections.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={active === item.id ? "active" : ""}
+                  onClick={() => navigate(item.id)}
+                >
+                  <span>{item.icon}</span>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </nav>
     </main>
   );
