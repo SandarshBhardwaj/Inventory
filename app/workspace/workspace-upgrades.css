@@ -1661,7 +1661,31 @@
   font-weight: 600;
   color: #111111;
 }
-/* === MOBILE UI/UX CLEANUP === */
+/* === GLOBAL TAP HIGHLIGHT REMOVAL & 300MS EASE-OUT === */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+.nav-item,
+.stage-kpi-btn,
+.product-card,
+.pm-variant-glass-card,
+.mobile-nav-slot {
+  transition: all 300ms ease-out;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #171915;
+  outline-offset: 2px;
+}
+
+/* === MOBILE TOP ACCOUNT POPOVER === */
 .mobile-account-btn {
   width: 34px;
   height: 34px;
@@ -1688,6 +1712,7 @@
   z-index: 90;
   display: grid;
   gap: 8px;
+  animation: dropDownIn 300ms ease-out;
 }
 
 .mobile-account-meta strong {
@@ -1740,85 +1765,109 @@
     margin-top: 2px !important;
   }
 
-  /* Remove redundant "Inventory Overview." intro block on mobile */
   .welcome-section {
     display: none !important;
   }
 
-  /* Clean 3-item bottom bar */
+  /* === CENTERED 3-SLOT BOTTOM BAR WITH SLIDING PILL === */
   .mobile-bottom-minimal {
-    display: flex !important;
-    align-items: center;
-    justify-content: space-between;
-    padding: 6px 14px !important;
+    position: fixed !important;
+    left: 50% !important;
+    right: auto !important;
+    bottom: 14px !important;
+    transform: translateX(-50%) !important;
+    width: min(340px, calc(100vw - 28px)) !important;
+    height: 58px !important;
+    padding: 5px !important;
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    align-items: center !important;
     border-radius: 999px !important;
-    background: rgba(255, 255, 255, 0.92) !important;
-    backdrop-filter: blur(20px);
+    background: rgba(255, 255, 255, 0.94) !important;
+    backdrop-filter: blur(20px) !important;
+    border: 1px solid #e2dfd5 !important;
     box-shadow: 0 12px 32px rgba(20, 20, 16, 0.14) !important;
+    z-index: 80 !important;
   }
 
-  .mobile-po-link {
+  .mobile-nav-slider {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    width: calc((100% - 10px) / 3);
+    height: calc(100% - 10px);
+    border-radius: 999px;
+    background: #171915;
+    transition: transform 300ms ease-out;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .mobile-nav-slot {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    height: 48px;
     border: 0;
+    border-radius: 999px;
     background: transparent;
-    color: #2f322a;
-    font-size: 13px;
-    font-weight: 600;
-    padding: 8px 10px;
-    border-radius: 999px;
+    color: #171915;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
+    transition: color 300ms ease-out, transform 300ms ease-out;
   }
 
-  .mobile-po-link.active {
-    background: #171915;
-    color: #fff;
+  .mobile-nav-slot:active {
+    transform: scale(0.95);
   }
 
-  .mobile-search-trigger {
-    width: 42px;
-    height: 42px;
-    border-radius: 999px;
-    border: 0;
-    background: #171915;
-    color: #fff;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
+  .mobile-nav-slot.is-active {
+    color: #ffffff;
+  }
+
+  .mobile-po-stacked {
+    flex-direction: column;
+    gap: 1px;
+    line-height: 1.05;
+  }
+
+  .mobile-po-stacked strong {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+  }
+
+  .mobile-po-stacked span {
+    font-size: 9.5px;
+    font-weight: 500;
+    opacity: 0.85;
   }
 
   .mobile-menu-anchor {
     position: relative;
-  }
-
-  .mobile-menu-trigger {
-    width: 40px;
-    height: 40px;
-    border-radius: 999px;
-    border: 0;
-    background: transparent;
-    color: #2f322a;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-  }
-
-  .mobile-menu-trigger.active {
-    background: #f0eee6;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .mobile-dropup-menu {
     position: absolute;
-    bottom: 54px;
-    right: 0;
+    bottom: 62px;
+    right: -4px;
     min-width: 196px;
     padding: 8px;
     border-radius: 18px;
-    background: rgba(255, 255, 255, 0.96);
+    background: rgba(255, 255, 255, 0.97);
     backdrop-filter: blur(20px);
     border: 1px solid #e4e1d7;
     box-shadow: 0 16px 40px rgba(20, 20, 16, 0.18);
     display: grid;
     gap: 2px;
-    animation: dropupIn 0.18s ease-out;
+    animation: dropupIn 300ms ease-out;
   }
 
   .mobile-dropup-menu button {
@@ -1852,6 +1901,7 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
+    animation: fadeInSoft 300ms ease-out;
   }
 
   .mobile-search-sheet {
@@ -1863,7 +1913,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    animation: dropDownIn 0.2s ease-out;
+    animation: dropDownIn 300ms ease-out;
   }
 
   .mobile-search-bar {
@@ -1954,8 +2004,13 @@
   }
 }
 
+@keyframes fadeInSoft {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 @keyframes dropupIn {
-  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 

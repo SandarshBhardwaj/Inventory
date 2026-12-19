@@ -2108,66 +2108,115 @@ const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
         </div>
       )}
 
-      {/* FIXED 3-ITEM MOBILE BOTTOM BAR */}
-      <nav className="mobile-bottom-nav mobile-bottom-minimal" aria-label="Primary mobile navigation">
-        <button
-          type="button"
-          className={`mobile-po-link ${active === "po-inward" ? "active" : ""}`}
-          onClick={() => navigate("po-inward")}
-        >
-          PO Inward
-        </button>
+      {/* FIXED 3-ITEM MOBILE BOTTOM BAR WITH SLIDING PILL */}
+      {(() => {
+        const activeNavIdx = mobileSearchOpen
+          ? 1
+          : mobileMenuOpen
+            ? 2
+            : active === "po-inward"
+              ? 0
+              : -1;
 
-        <button
-          type="button"
-          className="mobile-search-trigger"
-          aria-label="Search pages and products"
-          onClick={() => {
-            setMobileSearchOpen(true);
-            setMobileMenuOpen(false);
-            setMobileAccountOpen(false);
-          }}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-        </button>
-
-        <div className="mobile-menu-anchor">
-          <button
-            type="button"
-            className={`mobile-menu-trigger ${mobileMenuOpen ? "active" : ""}`}
-            aria-label="Open navigation menu"
-            onClick={() => {
-              setMobileMenuOpen((v) => !v);
-              setMobileAccountOpen(false);
-            }}
+        return (
+          <nav
+            className="mobile-bottom-nav mobile-bottom-minimal"
+            aria-label="Primary mobile navigation"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round">
-              <line x1="4" y1="7" x2="20" y2="7" />
-              <line x1="4" y1="12" x2="20" y2="12" />
-              <line x1="4" y1="17" x2="20" y2="17" />
-            </svg>
-          </button>
+            {activeNavIdx >= 0 && (
+              <span
+                className="mobile-nav-slider"
+                style={{
+                  transform: `translateX(${activeNavIdx * 100}%)`,
+                }}
+                aria-hidden="true"
+              />
+            )}
 
-          {mobileMenuOpen && (
-            <div className="mobile-dropup-menu">
-              {sections.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={active === item.id ? "active" : ""}
-                  onClick={() => navigate(item.id)}
+            <button
+              type="button"
+              className={`mobile-nav-slot mobile-po-stacked ${
+                activeNavIdx === 0 ? "is-active" : ""
+              }`}
+              onClick={() => navigate("po-inward")}
+            >
+              <strong>PO</strong>
+              <span>Inward</span>
+            </button>
+
+            <button
+              type="button"
+              className={`mobile-nav-slot ${
+                activeNavIdx === 1 ? "is-active" : ""
+              }`}
+              aria-label="Search pages and products"
+              onClick={() => {
+                setMobileSearchOpen(true);
+                setMobileMenuOpen(false);
+                setMobileAccountOpen(false);
+              }}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+            </button>
+
+            <div className="mobile-menu-anchor">
+              <button
+                type="button"
+                className={`mobile-nav-slot ${
+                  activeNavIdx === 2 ? "is-active" : ""
+                }`}
+                aria-label="Open navigation menu"
+                onClick={() => {
+                  setMobileMenuOpen((v) => !v);
+                  setMobileAccountOpen(false);
+                }}
+              >
+                <svg
+                  width="21"
+                  height="21"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
                 >
-                  <span>{item.icon}</span>
-                  {item.label}
-                </button>
-              ))}
+                  <line x1="4" y1="7" x2="20" y2="7" />
+                  <line x1="4" y1="12" x2="20" y2="12" />
+                  <line x1="4" y1="17" x2="20" y2="17" />
+                </svg>
+              </button>
+
+              {mobileMenuOpen && (
+                <div className="mobile-dropup-menu">
+                  {sections.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={active === item.id ? "active" : ""}
+                      onClick={() => navigate(item.id)}
+                    >
+                      <span>{item.icon}</span>
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      </nav>
+          </nav>
+        );
+      })()}
     </main>
   );
 }
